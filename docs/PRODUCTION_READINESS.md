@@ -19,9 +19,9 @@ Last reviewed: 2026-12-02 · version `0.2.0`
 | **Persistent Sleep Job Queue** | **Partial** | `python -m pytest tests/test_phase4_reliability.py -k test_sleep_job_queue` | Single-process queue; no distributed Celery/Redis worker pool |
 | **Observability (`/healthz`, `/readyz`, `/metrics`)** | **Done** | `python -m pytest tests/test_phase4_reliability.py -k test_v1_api` | No OpenTelemetry distributed tracing or pre-provisioned Grafana alerts |
 | **Anti-Leakage & Statistical Gate** | **Done** | `python -m pytest tests/test_no_leakage.py` | Paired bootstrap on small held-out sets (`n<10`) has coarse granularity |
-| **SFT Training Correctness** | **Done** | `python -m pytest tests/test_sft_training_correctness.py` & `reports/ablation/precision_4bit_vs_bf16.json` | 4-bit NF4 verified on Windows CUDA (`bitsandbytes 0.50.2`, `77.78%` held-out, `-25.6%` VRAM); BF16 remains default for ≤1.5B (`88.89%` held-out, `promoted: true`) |
+| **SFT Training Correctness** | **Done** | `python -m pytest tests/test_sft_training_correctness.py` & `reports/ablation/precision_4bit_vs_bf16.json` | 4-bit NF4 & BF16 verified on Windows CUDA (`bitsandbytes 0.50.2`); terse short-answer SFT causes CoT regression on 0.5B and is blocked by the statistical gate |
 | **Report-to-Code Consistency** | **Done** | `python scripts/verify_report_consistency.py` | Only checks committed JSONs under `reports/` |
-| **Test Suite Scale** | **Done** | `python -m pytest -q` (158+ passed) | No multi-replica chaos or soak test |
+| **Test Suite Scale** | **Done** | `python -m pytest -q` (161 passed, 1 skipped) | No multi-replica chaos or soak test |
 
 ## Deliberate Non-Claims
 

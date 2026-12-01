@@ -1,6 +1,6 @@
 {
   "experiment": "precision_4bit_vs_bf16",
-  "git_commit": "unknown",
+  "git_commit": "eaa5564",
   "seed": 42,
   "simulated": false,
   "model": "F:/WakeSleep/models/Qwen2.5-0.5B-Instruct",
@@ -9,30 +9,30 @@
     {
       "load_in_4bit": false,
       "precision": "bf16",
-      "train_loss": 0.5073,
-      "train_elapsed_sec": 21.11,
-      "total_elapsed_sec": 45.48,
-      "peak_allocated_vram_mb": 2986.9,
+      "train_loss": 0.495,
+      "train_elapsed_sec": 20.73,
+      "total_elapsed_sec": 86.61,
+      "peak_allocated_vram_mb": 8177.0,
       "held_out_pre_acc_pct": 0.0,
-      "held_out_post_acc_pct": 88.89,
-      "general_pre_acc_pct": 13.5,
-      "general_post_acc_pct": 26.0,
-      "promoted": true,
-      "data_sha256": "4ce51fbe6cf05af89ff91b3f480308cfede97a53028d98d5b8aff104f44431c7"
+      "held_out_post_acc_pct": 77.78,
+      "general_pre_acc_pct": 41.0,
+      "general_post_acc_pct": 25.0,
+      "promoted": false,
+      "data_sha256": "c1d82f6b73d131cc295146a5bdbfb4fb57436156b808bfccf4422807bac53c91"
     },
     {
       "load_in_4bit": true,
       "precision": "4bit_nf4",
-      "train_loss": 0.5468,
-      "train_elapsed_sec": 27.16,
-      "total_elapsed_sec": 48.23,
-      "peak_allocated_vram_mb": 2222.9,
+      "train_loss": 0.5578,
+      "train_elapsed_sec": 27.71,
+      "total_elapsed_sec": 87.04,
+      "peak_allocated_vram_mb": 6716.5,
       "held_out_pre_acc_pct": 0.0,
-      "held_out_post_acc_pct": 77.78,
-      "general_pre_acc_pct": 20.0,
-      "general_post_acc_pct": 22.5,
+      "held_out_post_acc_pct": 66.67,
+      "general_pre_acc_pct": 35.0,
+      "general_post_acc_pct": 23.0,
       "promoted": false,
-      "data_sha256": "4343310f8891a55234f81ac3eaefd2916d9afbd08220c15a1a6654d73d014b0e"
+      "data_sha256": "73c3ea7061ebf4bbe86ea8baf9dce88da331082db9645b46496e37117537d92c"
     }
   ]
 }

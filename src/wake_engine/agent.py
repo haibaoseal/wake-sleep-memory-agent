@@ -469,12 +469,21 @@ class HuggingFaceLoRABackend(BaseInferenceBackend):
                     else:
                         formatted.append(p)
 
+                max_pos = getattr(model.config, "max_position_embeddings", None) or getattr(
+                    model.config, "n_positions", None
+                )
+                trunc_len = min(1024, max(16, int(max_pos) - 8)) if max_pos else 1024
                 for i in range(0, len(formatted), batch_size):
                     chunk = formatted[i : i + batch_size]
                     inputs = self.tokenizer(
-                        chunk, return_tensors="pt", padding=True, truncation=True, max_length=1024
+                        chunk, return_tensors="pt", padding=True, truncation=True, max_length=trunc_len
                     ).to(model.device)
                     in_len = inputs["input_ids"].shape[1]
+                    eff_new = (
+                        max(1, min(max_new_tokens, int(max_pos) - in_len))
+                        if max_pos
+                        else max_new_tokens
+                    )
                     with torch.no_grad():
                         if (
                             peft_loaded
@@ -484,7 +493,7 @@ class HuggingFaceLoRABackend(BaseInferenceBackend):
                             with model.disable_adapter():
                                 outputs = model.generate(
                                     **inputs,
-                                    max_new_tokens=max_new_tokens,
+                                    max_new_tokens=eff_new,
                                     do_sample=False,
                                     pad_token_id=self.tokenizer.pad_token_id,
                                 )
@@ -497,7 +506,7 @@ class HuggingFaceLoRABackend(BaseInferenceBackend):
                                 model.set_adapter(self.active_lora_version)
                             outputs = model.generate(
                                 **inputs,
-                                max_new_tokens=max_new_tokens,
+                                max_new_tokens=eff_new,
                                 do_sample=False,
                                 pad_token_id=self.tokenizer.pad_token_id,
                             )

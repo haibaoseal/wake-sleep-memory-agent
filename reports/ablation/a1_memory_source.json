@@ -1,6 +1,6 @@
 {
   "experiment": "A1_memory_source",
-  "git_commit": "unknown",
+  "git_commit": "09fcb51",
   "seeds": [
     42,
     1337,
@@ -9,25 +9,25 @@
   "simulated": false,
   "model": "F:/WakeSleep/models/Qwen2.5-0.5B-Instruct",
   "precision": "bf16",
-  "num_eval_queries": 6,
+  "num_eval_queries": 105,
   "summary": {
     "Long-Context": {
       "accuracy_pct": {
-        "mean": 33.33,
+        "mean": 46.67,
         "std": 0.0
       },
       "ttft_ms": {
-        "mean": 39.59,
-        "std": 28.86
+        "mean": 100.11,
+        "std": 0.78
       },
       "prompt_tokens": {
-        "mean": 325.33,
+        "mean": 3373.6,
         "std": 0.0
       },
       "per_seed_accuracy": [
-        33.33,
-        33.33,
-        33.33
+        46.67,
+        46.67,
+        46.67
       ]
     },
     "Pure RAG": {
@@ -36,11 +36,11 @@
         "std": 0.0
       },
       "ttft_ms": {
-        "mean": 23.61,
-        "std": 1.24
+        "mean": 23.47,
+        "std": 0.45
       },
       "prompt_tokens": {
-        "mean": 204.33,
+        "mean": 212.07,
         "std": 0.0
       },
       "per_seed_accuracy": [
@@ -51,59 +51,59 @@
     },
     "Retrieval + StateMachine (No LoRA)": {
       "accuracy_pct": {
-        "mean": 83.33,
+        "mean": 94.29,
         "std": 0.0
       },
       "ttft_ms": {
-        "mean": 24.61,
-        "std": 1.29
+        "mean": 23.62,
+        "std": 0.59
       },
       "prompt_tokens": {
-        "mean": 218.33,
+        "mean": 225.86,
         "std": 0.0
       },
       "per_seed_accuracy": [
-        83.33,
-        83.33,
-        83.33
+        94.29,
+        94.29,
+        94.29
       ]
     },
     "LoRA-only (No Retrieval)": {
       "accuracy_pct": {
-        "mean": 77.78,
-        "std": 9.62
+        "mean": 33.65,
+        "std": 5.82
       },
       "ttft_ms": {
-        "mean": 42.11,
-        "std": 2.47
+        "mean": 41.99,
+        "std": 0.18
       },
       "prompt_tokens": {
-        "mean": 161.33,
+        "mean": 161.6,
         "std": 0.0
       },
       "per_seed_accuracy": [
-        83.33,
-        83.33,
-        66.67
+        32.38,
+        40.0,
+        28.57
       ]
     },
     "Retrieval + LoRA (Full Wake-Sleep)": {
       "accuracy_pct": {
-        "mean": 77.78,
-        "std": 9.62
+        "mean": 33.65,
+        "std": 5.82
       },
       "ttft_ms": {
-        "mean": 41.83,
-        "std": 2.88
+        "mean": 41.48,
+        "std": 0.54
       },
       "prompt_tokens": {
-        "mean": 161.33,
+        "mean": 161.6,
         "std": 0.0
       },
       "per_seed_accuracy": [
-        83.33,
-        83.33,
-        66.67
+        32.38,
+        40.0,
+        28.57
       ]
     }
   }

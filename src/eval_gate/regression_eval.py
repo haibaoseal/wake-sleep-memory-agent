@@ -145,7 +145,7 @@ class RegressionEvaluator:
             # 3) Standalone uppercase option letter in original prediction
             standalone = re.findall(r"(?<![A-Za-z])\(?([A-D])\)?(?![A-Za-z])", prediction)
             if standalone:
-                return standalone[-1].lower() == norm_exp
+                return bool(str(standalone[-1]).lower() == norm_exp)
             if answer_text and cls._normalize(answer_text) in norm_pred:
                 return True
             return False

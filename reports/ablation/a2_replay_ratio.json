@@ -1,6 +1,6 @@
 {
   "experiment": "A2_replay_ratio",
-  "git_commit": "unknown",
+  "git_commit": "eaa5564",
   "seeds": [
     42,
     1337,
@@ -11,90 +11,92 @@
   "model": "F:/WakeSleep/models/Qwen2.5-0.5B-Instruct",
   "precision": "bf16",
   "regression_source": "evals/regression_v1.jsonl",
-  "regression_eval_items": 40,
+  "regression_eval_items": 500,
+  "baseline_gsm8k_acc_pct": 40.0,
+  "baseline_mmlu_acc_pct": 42.8,
   "results": {
     "0:1": {
       "replay_ratio": 0.0,
-      "baseline_general_acc_pct": 12.5,
+      "baseline_general_acc_pct": 41.4,
       "final_general_acc_pct": {
-        "mean": 18.33,
-        "std": 1.44
+        "mean": 36.27,
+        "std": 1.17
       },
       "general_forgetting_drop_pct": {
-        "mean": -5.83,
-        "std": 1.44
+        "mean": 5.13,
+        "std": 1.17
       },
       "held_out_internalization_pct": {
         "mean": 0.0,
         "std": 0.0
       },
       "per_seed_drops": [
-        -7.5,
-        -5.0,
-        -5.0
+        6.0,
+        3.8,
+        5.6
       ]
     },
     "1:1": {
       "replay_ratio": 1.0,
-      "baseline_general_acc_pct": 12.5,
+      "baseline_general_acc_pct": 41.4,
       "final_general_acc_pct": {
-        "mean": 24.17,
-        "std": 1.44
+        "mean": 26.2,
+        "std": 1.71
       },
       "general_forgetting_drop_pct": {
-        "mean": -11.67,
-        "std": 1.44
+        "mean": 15.2,
+        "std": 1.71
       },
       "held_out_internalization_pct": {
-        "mean": 5.56,
-        "std": 5.56
+        "mean": 0.0,
+        "std": 0.0
       },
       "per_seed_drops": [
-        -12.5,
-        -12.5,
-        -10.0
+        13.4,
+        16.8,
+        15.4
       ]
     },
     "1:3": {
       "replay_ratio": 3.0,
-      "baseline_general_acc_pct": 12.5,
+      "baseline_general_acc_pct": 41.4,
       "final_general_acc_pct": {
-        "mean": 24.17,
-        "std": 1.44
+        "mean": 24.4,
+        "std": 1.0
       },
       "general_forgetting_drop_pct": {
-        "mean": -11.67,
-        "std": 1.44
+        "mean": 17.0,
+        "std": 1.0
       },
       "held_out_internalization_pct": {
-        "mean": 9.26,
-        "std": 6.41
+        "mean": 7.41,
+        "std": 8.49
       },
       "per_seed_drops": [
-        -12.5,
-        -10.0,
-        -12.5
+        16.0,
+        17.0,
+        18.0
       ]
     },
     "1:5": {
       "replay_ratio": 5.0,
-      "baseline_general_acc_pct": 12.5,
+      "baseline_general_acc_pct": 41.4,
       "final_general_acc_pct": {
-        "mean": 20.83,
-        "std": 1.44
+        "mean": 23.67,
+        "std": 1.72
       },
       "general_forgetting_drop_pct": {
-        "mean": -8.33,
-        "std": 1.44
+        "mean": 17.73,
+        "std": 1.72
       },
       "held_out_internalization_pct": {
-        "mean": 20.37,
-        "std": 11.56
+        "mean": 9.26,
+        "std": 8.49
       },
       "per_seed_drops": [
-        -7.5,
-        -10.0,
-        -7.5
+        17.4,
+        16.2,
+        19.6
       ]
     }
   }

@@ -23,59 +23,62 @@ Source: `reports/ablation/a1_memory_source.json` · Model: `F:/WakeSleep/models/
 
 | Arm | Accuracy (% mean ± std) | Prompt Tokens (mean ± std) | TTFT ms (mean ± std) |
 |---|---:|---:|---:|
-| Long-Context | 33.33 ± 0.00 | 325.33 ± 0.00 | 39.59 ± 28.86 |
-| Pure RAG | 0.00 ± 0.00 | 204.33 ± 0.00 | 23.61 ± 1.24 |
-| Retrieval + StateMachine (No LoRA) | 83.33 ± 0.00 | 218.33 ± 0.00 | 24.61 ± 1.29 |
-| LoRA-only (No Retrieval) | 77.78 ± 9.62 | 161.33 ± 0.00 | 42.11 ± 2.47 |
-| Retrieval + LoRA (Full Wake-Sleep) | 77.78 ± 9.62 | 161.33 ± 0.00 | 41.83 ± 2.88 |
+| Long-Context | 46.67 ± 0.00 | 3373.60 ± 0.00 | 100.11 ± 0.78 |
+| Pure RAG | 0.00 ± 0.00 | 212.07 ± 0.00 | 23.47 ± 0.45 |
+| Retrieval + StateMachine (No LoRA) | 94.29 ± 0.00 | 225.86 ± 0.00 | 23.62 ± 0.59 |
+| LoRA-only (No Retrieval) | 33.65 ± 5.82 | 161.60 ± 0.00 | 41.99 ± 0.18 |
+| Retrieval + LoRA (Full Wake-Sleep) | 33.65 ± 5.82 | 161.60 ± 0.00 | 41.48 ± 0.54 |
 
 ## 3. Ablation A2 — Anchor Replay Ratio Across 5 Cycles (3 Seeds)
 
-Source: `reports/ablation/a2_replay_ratio.json` · Regression Set: `evals/regression_v1.jsonl` (n=40)
+Source: `reports/ablation/a2_replay_ratio.json` · Regression Set: `evals/regression_v1.jsonl` (n=500)
 
 | Replay Ratio | Baseline General Acc (%) | Final General Acc (% mean ± std) | Forgetting Drop (% mean ± std) | Held-Out Internalization (% mean ± std) |
 |---|---:|---:|---:|---:|
-| `0:1` | 12.50 | 18.33 ± 1.44 | -5.83 ± 1.44 | 0.00 ± 0.00 |
-| `1:1` | 12.50 | 24.17 ± 1.44 | -11.67 ± 1.44 | 5.56 ± 5.56 |
-| `1:3` | 12.50 | 24.17 ± 1.44 | -11.67 ± 1.44 | 9.26 ± 6.41 |
-| `1:5` | 12.50 | 20.83 ± 1.44 | -8.33 ± 1.44 | 20.37 ± 11.56 |
+| `0:1` | 41.40 | 36.27 ± 1.17 | 5.13 ± 1.17 | 0.00 ± 0.00 |
+| `1:1` | 41.40 | 26.20 ± 1.71 | 15.20 ± 1.71 | 0.00 ± 0.00 |
+| `1:3` | 41.40 | 24.40 ± 1.00 | 17.00 ± 1.00 | 7.41 ± 8.49 |
+| `1:5` | 41.40 | 23.67 ± 1.72 | 17.73 ± 1.72 | 9.26 ± 8.49 |
 
 ## 4. Ablations A3 & A4 — Fact Extraction & 105-Item Bilingual Free-Text Conflicts (3 Seeds)
 
-Sources: `reports/ablation/a3_fact_extraction.json`, `reports/ablation/a4_free_text_conflicts.json` · Dataset: `evals/free_text_conflicts_v1.jsonl` (`n=105`)
+Sources: `reports/ablation/a3_fact_extraction.json`, `reports/ablation/a4_free_text_conflicts.json` · Dataset: `evals/free_text_conflicts_v2_test.jsonl` (`n=105`)
 
 | Extraction Mode | Overall Acc (%) | English (%) | Chinese (%) | Bilingual Code-Switched (%) |
 |---|---:|---:|---:|---:|
-| `no_extraction_raw_rag` | 61.90 ± 0.00 | 28.57 ± 0.00 | 62.86 ± 0.00 | 94.29 ± 0.00 |
-| `regex_state_machine` | 92.38 ± 0.00 | 94.29 ± 0.00 | 100.00 ± 0.00 | 82.86 ± 0.00 |
-| `llm_json_state_machine` | 56.19 ± 0.00 | 42.86 ± 0.00 | 57.14 ± 0.00 | 68.57 ± 0.00 |
+| `no_extraction_raw_rag` | 45.71 ± 0.00 | 14.29 ± 0.00 | 45.71 ± 0.00 | 77.14 ± 0.00 |
+| `regex_state_machine` | 42.86 ± 0.00 | 17.14 ± 0.00 | 37.14 ± 0.00 | 74.29 ± 0.00 |
+| `llm_json_state_machine` | 19.05 ± 0.00 | 2.86 ± 0.00 | 20.00 ± 0.00 | 34.29 ± 0.00 |
 
 ## 5. Ablation A5 — Embedding Quality on Free-Text Retrieval (3 Seeds)
 
-Source: `reports/ablation/a5_embedding.json` · Dataset: `evals/free_text_conflicts_v1.jsonl` (`n=105`)
+Source: `reports/ablation/a5_embedding.json` · Dataset: `evals/free_text_conflicts_v2_test.jsonl` (`n=105`)
 
 | Embedder | Recall@1 (% mean ± std) | Recall@3 (% mean ± std) |
 |---|---:|---:|
-| `hash_384` | 100.00 ± 0.00 | 100.00 ± 0.00 |
-| `tfidf_sublinear_384` | 66.67 ± 0.00 | 67.62 ± 0.00 |
-| `bge_small_en_v1.5` | 84.76 ± 0.00 | 89.52 ± 0.00 |
-| `bge_m3` | 100.00 ± 0.00 | 100.00 ± 0.00 |
+| `hash_384` | 93.33 ± 0.00 | 98.10 ± 0.00 |
+| `tfidf_sublinear_384` | 64.76 ± 0.00 | 67.62 ± 0.00 |
+| `bge_small_en_v1.5` | 77.14 ± 0.00 | 84.76 ± 0.00 |
+| `bge_m3` | 99.05 ± 0.00 | 100.00 ± 0.00 |
 
 ## 6. Ablation A6 — Statistical Shadow Gate Effectiveness (3 Seeds)
 
-Source: `reports/ablation/a6_gate_effectiveness.json` · Candidates: `6` (Accepted: `3`, Rejected: `3`)
+Source: `reports/ablation/a6_gate_effectiveness.json` · Candidates: `9` (Accepted: `0`, Rejected: `9`)
 
-- **Accepted candidates** mean held-out internalization gain: `81.48 ± 12.83%`
-- **Rejected candidates** mean held-out internalization gain: `0.00 ± 0.00%`
+- **Accepted candidates** mean held-out internalization gain: `0.00 ± 0.00%`
+- **Rejected candidates** mean held-out internalization gain: `77.78 ± 22.22%`
 
 | Seed | Candidate | Promoted | Held-Out Gain (%) | General Drop (%) | Drop Upper 95% (%) | McNemar p |
 |---:|---|---:|---:|---:|---:|---:|
-| 42 | `weak_no_replay_1ep` | `False` | +0.00 | 0.00 | 0.00 | 0.1102 |
-| 42 | `replay_1to3_8ep` | `True` | +88.89 | 0.00 | 0.00 | 0.0000 |
-| 1337 | `weak_no_replay_1ep` | `False` | +0.00 | 0.00 | 0.00 | 0.0730 |
-| 1337 | `replay_1to3_8ep` | `True` | +88.89 | 0.00 | 0.00 | 0.0000 |
-| 2026 | `weak_no_replay_1ep` | `False` | +0.00 | 0.00 | 0.00 | 0.0096 |
-| 2026 | `replay_1to3_8ep` | `True` | +66.67 | 0.00 | 0.00 | 0.0000 |
+| 42 | `replay_1to3_8ep_lr2e4` | `False` | +88.89 | 18.20 | 21.40 | 0.0000 |
+| 42 | `no_replay_8ep_lr2e4` | `False` | +55.56 | 2.20 | 5.00 | 0.2284 |
+| 42 | `degrading_no_replay_8ep_lr3e3` | `False` | +100.00 | 27.60 | 32.00 | 0.0000 |
+| 1337 | `replay_1to3_8ep_lr2e4` | `False` | +88.89 | 16.80 | 20.20 | 0.0000 |
+| 1337 | `no_replay_8ep_lr2e4` | `False` | +44.44 | 4.60 | 7.60 | 0.0165 |
+| 1337 | `degrading_no_replay_8ep_lr3e3` | `False` | +100.00 | 26.60 | 31.20 | 0.0000 |
+| 2026 | `replay_1to3_8ep_lr2e4` | `False` | +66.67 | 16.40 | 19.80 | 0.0000 |
+| 2026 | `no_replay_8ep_lr2e4` | `False` | +55.56 | 1.20 | 4.00 | 0.5560 |
+| 2026 | `degrading_no_replay_8ep_lr3e3` | `False` | +100.00 | 28.80 | 33.20 | 0.0000 |
 
 ## 7. Training Precision Verification — Real 4-bit NF4 QLoRA vs BF16
 
@@ -83,5 +86,5 @@ Source: `reports/ablation/precision_4bit_vs_bf16.json` · Model: `F:/WakeSleep/m
 
 | Precision | Peak Allocated VRAM (MiB) | Train Time (s) | Train Loss | Held-Out Pre → Post (%) | General Pre → Post (%) | Promoted |
 |---|---:|---:|---:|---|---|---:|
-| `bf16` | 2986.9 | 21.11 | 0.5073 | 0.0 → 88.9 | 13.5 → 26.0 | `True` |
-| `4bit_nf4` | 2222.9 | 27.16 | 0.5468 | 0.0 → 77.8 | 20.0 → 22.5 | `False` |
+| `bf16` | 8177.0 | 20.73 | 0.4950 | 0.0 → 77.8 | 41.0 → 25.0 | `False` |
+| `4bit_nf4` | 6716.5 | 27.71 | 0.5578 | 0.0 → 66.7 | 35.0 → 23.0 | `False` |
