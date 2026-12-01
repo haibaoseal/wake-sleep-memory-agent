@@ -113,16 +113,39 @@ class RegressionEvaluator:
 
         if domain == "gsm8k":
             exp_nums = re.findall(r"-?\d+(?:\.\d+)?", norm_exp.replace(",", ""))
-            pred_nums = re.findall(r"-?\d+(?:\.\d+)?", norm_pred.replace(",", ""))
-            if exp_nums and pred_nums:
-                return float(exp_nums[-1]) == float(pred_nums[-1])
+            if not exp_nums:
+                return False
+            exp_val = float(exp_nums[-1])
+            clean_pred = prediction.replace(",", "")
+            # Prefer explicit GSM8K marker (#### <num>) or LaTeX \boxed{<num>}, else last number
+            m_hash = re.findall(r"####\s*\$?(-?\d+(?:\.\d+)?)", clean_pred)
+            if m_hash:
+                return abs(exp_val - float(m_hash[-1])) < 1e-6
+            m_box = re.findall(r"\\boxed\{\s*\$?(-?\d+(?:\.\d+)?)\s*\}", clean_pred)
+            if m_box:
+                return abs(exp_val - float(m_box[-1])) < 1e-6
+            pred_nums = re.findall(r"-?\d+(?:\.\d+)?", clean_pred)
+            if pred_nums:
+                return abs(exp_val - float(pred_nums[-1])) < 1e-6
             return False
 
         # Multiple-choice MMLU (expected is A/B/C/D)
         if norm_exp in {"a", "b", "c", "d"}:
-            m = re.match(r"^\(?([a-d])\)?(?:[\.\:\)\s]|$)", norm_pred)
-            if m and m.group(1) == norm_exp:
-                return True
+            # 1) Leading letter e.g. "B", "B.", "(B)", "**B**"
+            m_lead = re.match(r"^\s*\**\(?([a-d])\)?\**(?:[\.\:\)\s]|$)", norm_pred)
+            if m_lead:
+                return m_lead.group(1) == norm_exp
+            # 2) Explicit phrasing e.g. "The correct answer is B." / "Option C"
+            m_phrase = re.search(
+                r"(?:(?:correct\s+)?answer|option|choice)\s*(?:is|:)?\s*\**\(?([a-d])\)?\**(?:[\.\:\)\s]|$)",
+                norm_pred,
+            )
+            if m_phrase:
+                return m_phrase.group(1) == norm_exp
+            # 3) Standalone uppercase option letter in original prediction
+            standalone = re.findall(r"(?<![A-Za-z])\(?([A-D])\)?(?![A-Za-z])", prediction)
+            if standalone:
+                return standalone[-1].lower() == norm_exp
             if answer_text and cls._normalize(answer_text) in norm_pred:
                 return True
             return False
@@ -155,25 +178,63 @@ class RegressionEvaluator:
             )
 
         # Real LLM backend evaluation (HF / vLLM / OpenAI)
+        # Separate GSM8K (CoT, max_new_tokens=320), MMLU multiple-choice (logit scoring when
+        # supported, else short generation), and short factual items.
         gsm_hits, gsm_total = 0, 0
         mmlu_hits, mmlu_total = 0, 0
-        prompts: list[str] = []
-        for domain, question, expected in self.items:
-            if domain == "mmlu" and expected in {"A", "B", "C", "D"}:
-                prompts.append(
-                    "Answer the multiple-choice question with only the option letter (A, B, C, or D).\n\n"
-                    f"{question}\nAnswer:"
+        gsm_indices: list[int] = []
+        gsm_prompts: list[str] = []
+        mc_indices: list[int] = []
+        mc_prompts: list[str] = []
+        short_indices: list[int] = []
+        short_prompts: list[str] = []
+
+        for idx, (domain, question, expected) in enumerate(self.items):
+            if domain == "gsm8k":
+                gsm_indices.append(idx)
+                gsm_prompts.append(
+                    "Solve the following math problem step by step. "
+                    "At the end, write the final numeric answer on a new line as: #### <number>\n\n"
+                    f"Question: {question}\nSolution:"
+                )
+            elif domain == "mmlu" and expected in {"A", "B", "C", "D"}:
+                mc_indices.append(idx)
+                mc_prompts.append(
+                    f"The following is a multiple choice question.\n\n{question}\nAnswer:"
                 )
             else:
-                prompts.append(
+                short_indices.append(idx)
+                short_prompts.append(
                     "Answer the following question concisely with only the final answer.\n\n"
                     f"Question: {question}\nAnswer:"
                 )
 
-        if hasattr(backend, "generate_batch"):
-            preds: list[str] = backend.generate_batch(prompts, max_new_tokens=32, batch_size=32)
-        else:
-            preds = [backend.generate(p, max_new_tokens=32)[0] for p in prompts]
+        preds: list[str] = [""] * len(self.items)
+        if gsm_prompts:
+            if hasattr(backend, "generate_batch"):
+                gsm_preds = backend.generate_batch(gsm_prompts, max_new_tokens=320, batch_size=32)
+            else:
+                gsm_preds = [backend.generate(p, max_new_tokens=320)[0] for p in gsm_prompts]
+            for idx, pred in zip(gsm_indices, gsm_preds):
+                preds[idx] = pred
+
+        if mc_prompts:
+            if hasattr(backend, "score_multiple_choice_batch"):
+                mc_preds = backend.score_multiple_choice_batch(mc_prompts, batch_size=32)
+            elif hasattr(backend, "generate_batch"):
+                mc_preds = backend.generate_batch(mc_prompts, max_new_tokens=24, batch_size=32)
+            else:
+                mc_preds = [backend.generate(p, max_new_tokens=24)[0] for p in mc_prompts]
+            for idx, pred in zip(mc_indices, mc_preds):
+                preds[idx] = pred
+
+        if short_prompts:
+            if hasattr(backend, "generate_batch"):
+                short_preds = backend.generate_batch(short_prompts, max_new_tokens=24, batch_size=32)
+            else:
+                short_preds = [backend.generate(p, max_new_tokens=24)[0] for p in short_prompts]
+            for idx, pred in zip(short_indices, short_preds):
+                preds[idx] = pred
 
         real_per_item: list[int] = []
         for (domain, _question, expected), ans_text, pred in zip(self.items, self.answer_texts, preds):

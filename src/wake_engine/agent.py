@@ -497,6 +497,58 @@ class HuggingFaceLoRABackend(BaseInferenceBackend):
                 self.tokenizer.pad_token = orig_pad_token
         return results
 
+    def score_multiple_choice_batch(
+        self,
+        prompts: list[str],
+        options: tuple[str, ...] = ("A", "B", "C", "D"),
+        batch_size: int = 32,
+    ) -> list[str]:
+        """Standard next-token logit scoring over option letters (lm-eval-harness MMLU protocol)."""
+        import torch
+
+        results: list[str] = []
+        with self._model_lock:
+            model = self._shared_holder[0] if self._shared_holder is not None else self.model
+            peft_loaded = (
+                bool(self._shared_holder[1])
+                if self._shared_holder is not None
+                else self._peft_loaded
+            )
+            orig_padding_side = self.tokenizer.padding_side
+            orig_pad_token = self.tokenizer.pad_token
+            self.tokenizer.padding_side = "left"
+            if self.tokenizer.pad_token is None:
+                self.tokenizer.pad_token = self.tokenizer.eos_token
+            opt_ids = [self.tokenizer.encode(opt, add_special_tokens=False)[-1] for opt in options]
+            try:
+                for i in range(0, len(prompts), batch_size):
+                    chunk = prompts[i : i + batch_size]
+                    inputs = self.tokenizer(
+                        chunk, return_tensors="pt", padding=True, truncation=True, max_length=1024
+                    ).to(model.device)
+                    with torch.no_grad():
+                        if (
+                            peft_loaded
+                            and self.active_lora_version == "base"
+                            and hasattr(model, "disable_adapter")
+                        ):
+                            with model.disable_adapter():
+                                logits = model(**inputs).logits[:, -1, opt_ids]
+                        else:
+                            if (
+                                peft_loaded
+                                and self.active_lora_version != "base"
+                                and hasattr(model, "set_adapter")
+                            ):
+                                model.set_adapter(self.active_lora_version)
+                            logits = model(**inputs).logits[:, -1, opt_ids]
+                    for idx in logits.argmax(dim=-1).tolist():
+                        results.append(options[int(idx)])
+            finally:
+                self.tokenizer.padding_side = orig_padding_side
+                self.tokenizer.pad_token = orig_pad_token
+        return results
+
 
 def build_inference_backend(cfg: AppConfig) -> BaseInferenceBackend:
     if cfg.model.backend == "mock":

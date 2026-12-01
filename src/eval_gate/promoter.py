@@ -108,15 +108,19 @@ class ShadowPromoter:
         target_memories: list[MemoryRecord],
         sub_dataset: str = "factconsolidation_sh_6k",
         bypass_gate: bool = False,
+        precomputed_base_regression: Any | None = None,
     ) -> PromotionDecision:
         """Run shadow evaluation on `candidate`; promote or roll back."""
         serving_backend = agent.backend
         pre_no_ctx, pre_int_scores = self._eval_no_context_internalization(
             serving_backend, target_memories, sub_dataset=sub_dataset
         )
-        pre_gen_res = self.regression_evaluator.evaluate(
-            serving_backend, simulated_drift=self._cumulative_mock_drift
-        )
+        if precomputed_base_regression is not None:
+            pre_gen_res = precomputed_base_regression
+        else:
+            pre_gen_res = self.regression_evaluator.evaluate(
+                serving_backend, simulated_drift=self._cumulative_mock_drift
+            )
         pre_gen = pre_gen_res.overall_accuracy
 
         shadow_backend = serving_backend.for_evaluation()

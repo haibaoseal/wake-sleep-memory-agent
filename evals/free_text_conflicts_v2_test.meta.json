@@ -1,0 +1,24 @@
+{
+  "dataset": "evals\\free_text_conflicts_v2_test.jsonl",
+  "split": "held_out_test",
+  "num_items": 105,
+  "sha256": "fcb877566a07d24088da96a4ac9bb84d5f1e6b8256450edcbf68ffa369ad59c4",
+  "frozen_trajectory_logger_sha256": "baa449d8e2930a9da485b2756d291064f614301f5aa6efab053f9dafde688f87",
+  "dev_set_reference": "evals/free_text_conflicts_v1.jsonl",
+  "styles": [
+    "chat",
+    "chat_mix",
+    "email",
+    "email_mix",
+    "feishu",
+    "postmortem",
+    "postmortem_mix",
+    "pr",
+    "pr_mix",
+    "runbook",
+    "slack",
+    "slack_mix",
+    "standup",
+    "weekly"
+  ]
+}

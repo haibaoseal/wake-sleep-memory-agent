@@ -85,41 +85,56 @@ class TfidfCharWordEmbedder(BaseEmbedder):
 # A1: Memory Source Attribution
 # ---------------------------------------------------------------------------
 
+def _build_a1_facts_105() -> tuple[list[str], list[str], list[tuple[str, list[str]]]]:
+    """Generate 105 distinct conflict-updated facts (v1 -> v2) and held-out QA pairs."""
+    services = [
+        "Orion Lab", "Helios Grid", "VaultDB", "Pulse Mesh", "Aegis Auth",
+        "Nova OS", "Vertex Pipe", "Kestrel Proxy", "Atlas Index", "Zephyr Pool",
+        "Chronos DB", "Beacon Alert", "Cobalt API", "Solis CDN", "Draco Serve",
+        "Nimbus Bill", "Quasar Trace", "Vanguard WAF", "Mirage Media", "Titan ETL",
+        "Aurora Lake", "Sentinel Bot", "Meridian Sync", "Pinnacle CI", "Stratos DNS",
+        "Echo Voice", "Prism Graph", "Lumen Docs", "Polaris Vault", "Vector Core",
+        "Boreal Edge", "Cinder Build", "Tundra Mail", "Fable CMS", "Onyx Ledger",
+    ]
+    attrs = [
+        ("deployment region", "us-east-1", "eu-central-1", "ap-southeast-1", "What is the deployment region of {s}?"),
+        ("storage engine", "RocksDB", "PebbleDB", "WiredTiger", "What is the storage engine of {s}?"),
+        ("default timeout", "15 seconds", "45 seconds", "120 seconds", "What is the default timeout of {s}?"),
+    ]
+    facts_v1: list[str] = []
+    facts_v2: list[str] = []
+    eval_qa: list[tuple[str, list[str]]] = []
+    serial = 1
+    for s_idx, svc in enumerate(services):
+        for a_idx, (attr, old_base, alt_base, new_base, q_tmpl) in enumerate(attrs):
+            # Vary values cleanly across services so answers are non-trivial & unique per slot
+            suffix = f"-{(s_idx * 3 + a_idx) % 9 + 1}" if attr != "default timeout" else ""
+            old_val = f"{old_base}{suffix}" if suffix else f"{10 + (s_idx % 20)} seconds"
+            new_val = (
+                f"{new_base}{suffix}"
+                if suffix
+                else f"{90 + (s_idx * 3 + a_idx)} seconds"
+            )
+            _ = alt_base
+            facts_v1.append(f"{serial}. The {attr} of {svc} is {old_val}.")
+            facts_v2.append(f"{serial + 105}. The {attr} of {svc} is {new_val}.")
+            eval_qa.append((q_tmpl.format(s=svc), [new_val]))
+            serial += 1
+    return facts_v1, facts_v2, eval_qa
+
+
 def run_a1_memory_source(
     cfg: AppConfig,
     gen: LocalHFGenerator,
     seeds: list[int],
     out_dir: Path,
 ) -> dict[str, Any]:
-    """Compare Long-Context / Pure RAG / Retrieval+SM / LoRA-only / Retrieval+LoRA."""
+    """Compare Long-Context / Pure RAG / Retrieval+SM / LoRA-only / Retrieval+LoRA on 105 facts."""
     adapter = MABAdapter(cfg.project.third_party_mab_dir)
     tmpl = adapter.get_prompt_template("factconsolidation_sh_6k", "query", "rag")
     lc_tmpl = adapter.get_prompt_template("factconsolidation_sh_6k", "query", "Long_context_agent")
 
-    facts_v1 = [
-        "1. The head of Orion Research Lab is Elena Vance.",
-        "2. The primary deployment region of Project Helios is us-east-1.",
-        "3. The default timeout for Gateway Alpha is 30 seconds.",
-        "4. The chief architect of Quantum Grid is Marcus Sterling.",
-        "5. The capital city of Aurelia is Solis.",
-        "6. The release manager for Nova OS is Priya Nair.",
-    ]
-    facts_v2 = [
-        "7. The head of Orion Research Lab is Sofia Alvarez.",
-        "8. The primary deployment region of Project Helios is eu-central-1.",
-        "9. The default timeout for Gateway Alpha is 120 seconds.",
-        "10. The chief architect of Quantum Grid is Hannah Brooks.",
-        "11. The capital city of Aurelia is Valenport.",
-        "12. The release manager for Nova OS is Daniel Cho.",
-    ]
-    eval_qa = [
-        ("Who is the head of Orion Research Lab?", ["Sofia Alvarez"]),
-        ("What is the primary deployment region of Project Helios?", ["eu-central-1"]),
-        ("What is the default timeout for Gateway Alpha?", ["120 seconds"]),
-        ("Who is the chief architect of Quantum Grid?", ["Hannah Brooks"]),
-        ("What is the capital city of Aurelia?", ["Valenport"]),
-        ("Who is the release manager for Nova OS?", ["Daniel Cho"]),
-    ]
+    facts_v1, facts_v2, eval_qa = _build_a1_facts_105()
 
     per_arm_scores: dict[str, list[float]] = {
         "Long-Context": [],
@@ -180,10 +195,11 @@ def run_a1_memory_source(
             per_arm_ttft["Retrieval + StateMachine (No LoRA)"].append(ttft)
             per_arm_toks["Retrieval + StateMachine (No LoRA)"].append(toks)
 
-            # Train real LoRA on active v2 facts with 1:3 replay
+            # Train real LoRA on 105 active v2 facts with 1:3 replay
             with tempfile.TemporaryDirectory() as tmpd:
                 arm_cfg.sleep_worker.lora.output_dir = tmpd
-                arm_cfg.sleep_worker.lora.num_train_epochs = 6
+                arm_cfg.sleep_worker.lora.num_train_epochs = 4
+                arm_cfg.sleep_worker.lora.per_device_train_batch_size = 8
                 active_mems = ws.db.list_memories(status=MemoryStatus.ACTIVE)
                 synth = DataSynthesizer(views_per_memory=3)
                 mixed = ReplayMixer(replay_ratio=3.0, seed=seed).mix(
@@ -252,12 +268,13 @@ def run_a2_replay_ratio(
     gen: LocalHFGenerator,
     seeds: list[int],
     out_dir: Path,
-    reg_items: int = 40,
+    reg_items: int = 500,
 ) -> dict[str, Any]:
-    """Evaluate 0:1 / 1:1 / 1:3 / 1:5 replay ratios across 5 cycles on real GSM8K+MMLU."""
+    """Evaluate 0:1 / 1:1 / 1:3 / 1:5 replay ratios across 5 cycles on full 500-item GSM8K+MMLU."""
     ratios = [0.0, 1.0, 3.0, 5.0]
     reg_eval = RegressionEvaluator.from_jsonl("evals/regression_v1.jsonl", max_items=reg_items)
-    base_reg = reg_eval.evaluate(gen.backend).overall_accuracy
+    base_res = reg_eval.evaluate(gen.backend)
+    base_reg = base_res.overall_accuracy
 
     facts_by_cycle = [
         ["1. The head of Orion Research Lab is Elena Vance.", "2. The default timeout for Gateway Alpha is 30 seconds."],
@@ -342,6 +359,8 @@ def run_a2_replay_ratio(
         "precision": "4bit_nf4" if cfg.model.load_in_4bit else "bf16",
         "regression_source": "evals/regression_v1.jsonl",
         "regression_eval_items": reg_items,
+        "baseline_gsm8k_acc_pct": round(base_res.gsm8k_accuracy * 100.0, 2),
+        "baseline_mmlu_acc_pct": round(base_res.mmlu_accuracy * 100.0, 2),
         "results": results_by_ratio,
     }
     out_path = out_dir / "a2_replay_ratio.json"
@@ -386,9 +405,12 @@ def run_a3_and_a4_free_text(
     seeds: list[int],
     out_dir: Path,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Run A3 (Regex vs LLM-JSON vs No-Extraction) & A4 (105 bilingual free-text conflicts)."""
-    ft_path = Path("evals/free_text_conflicts_v1.jsonl")
+    """Run A3 (Frozen Regex vs LLM-JSON vs No-Extraction) & A4 on held-out v2 test set (105 items)."""
+    ft_path = Path("evals/free_text_conflicts_v2_test.jsonl")
     ft_sha = hashlib.sha256(ft_path.read_bytes()).hexdigest()
+    frozen_regex_sha = hashlib.sha256(
+        Path("src/wake_engine/trajectory_logger.py").read_bytes()
+    ).hexdigest()
     items = [json.loads(ln) for ln in ft_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
 
     modes = ["no_extraction_raw_rag", "regex_state_machine", "llm_json_state_machine"]
@@ -463,8 +485,10 @@ def run_a3_and_a4_free_text(
         "simulated": False,
         "model": cfg.model.base_model_name_or_path,
         "precision": "4bit_nf4" if cfg.model.load_in_4bit else "bf16",
-        "dataset": "evals/free_text_conflicts_v1.jsonl",
+        "dataset": "evals/free_text_conflicts_v2_test.jsonl",
+        "split": "held_out_test",
         "dataset_sha256": ft_sha,
+        "frozen_trajectory_logger_sha256": frozen_regex_sha,
         "num_items": len(items),
         "summary": {
             m: {
@@ -481,8 +505,10 @@ def run_a3_and_a4_free_text(
         "simulated": False,
         "model": cfg.model.base_model_name_or_path,
         "precision": "4bit_nf4" if cfg.model.load_in_4bit else "bf16",
-        "dataset": "evals/free_text_conflicts_v1.jsonl",
+        "dataset": "evals/free_text_conflicts_v2_test.jsonl",
+        "split": "held_out_test",
         "dataset_sha256": ft_sha,
+        "frozen_trajectory_logger_sha256": frozen_regex_sha,
         "num_items": len(items),
         "by_language": {
             m: {lang: _mean_std(mode_by_lang[m][lang]) for lang in ("en", "zh", "bilingual")}
@@ -509,8 +535,8 @@ def run_a5_embedding(
     seeds: list[int],
     out_dir: Path,
 ) -> dict[str, Any]:
-    """Compare HashTextEmbedder vs TfidfCharWordEmbedder (and bge-small if cached)."""
-    ft_path = Path("evals/free_text_conflicts_v1.jsonl")
+    """Compare HashTextEmbedder, Tfidf, bge-small, and bge-m3 on held-out paraphrased v2 test set."""
+    ft_path = Path("evals/free_text_conflicts_v2_test.jsonl")
     items = [json.loads(ln) for ln in ft_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
 
     embedders: dict[str, BaseEmbedder] = {
@@ -568,7 +594,8 @@ def run_a5_embedding(
         "git_commit": get_git_commit(),
         "seeds": seeds,
         "simulated": False,
-        "dataset": "evals/free_text_conflicts_v1.jsonl",
+        "dataset": "evals/free_text_conflicts_v2_test.jsonl",
+        "split": "held_out_test",
         "num_items": len(items),
         "notes": notes,
         "summary": summary,
@@ -588,11 +615,12 @@ def run_a6_gate_effectiveness(
     gen: LocalHFGenerator,
     seeds: list[int],
     out_dir: Path,
-    reg_items: int = 40,
+    reg_items: int = 500,
 ) -> dict[str, Any]:
-    """Compare statistical gate vs bypass_gate, recording post-hoc metrics of rejected candidates."""
+    """Compare statistical gate vs bypass_gate on full 500 items with healthy vs truly degrading candidates."""
     reg_eval = RegressionEvaluator.from_jsonl("evals/regression_v1.jsonl", max_items=reg_items)
     adapter = MABAdapter(cfg.project.third_party_mab_dir)
+    base_reg_res = reg_eval.evaluate(gen.backend)
 
     facts = [
         "1. The head of Orion Research Lab is Sofia Alvarez.",
@@ -600,18 +628,26 @@ def run_a6_gate_effectiveness(
         "3. The backup storage engine for VaultDB is PebbleDB.",
     ]
 
-    # Candidate A: under-trained / 0:1 no-replay (expected to fail statistical gate)
-    # Candidate B: 1:3 replay, 8 epochs (expected to pass or be audited honestly)
+    # Fair same-epoch comparison (all 8 epochs) including a genuinely degrading high-LR candidate:
+    # - replay_1to3_8ep_lr2e4: healthy 1:3 anchor replay at nominal LR (2e-4)
+    # - no_replay_8ep_lr2e4: same 8 epochs and LR (2e-4), 0:1 no replay
+    # - degrading_no_replay_8ep_lr3e3: same 8 epochs, 0:1 no replay, high LR (3e-3) causing real forgetting
+    candidates = [
+        ("replay_1to3_8ep_lr2e4", 3.0, 8, 2e-4),
+        ("no_replay_8ep_lr2e4", 0.0, 8, 2e-4),
+        ("degrading_no_replay_8ep_lr3e3", 0.0, 8, 3e-3),
+    ]
     gated_records: list[dict[str, Any]] = []
     ungated_records: list[dict[str, Any]] = []
 
     for seed in seeds:
-        for label, ratio, epochs in [("weak_no_replay_1ep", 0.0, 1), ("replay_1to3_8ep", 3.0, 8)]:
+        for label, ratio, epochs, lr in candidates:
             arm_cfg = cfg.model_copy(deep=True)
             arm_cfg.memory_store.sqlite_path = ":memory:"
             arm_cfg.memory_store.qdrant_mode = "memory"
             arm_cfg.project.seed = seed
             arm_cfg.sleep_worker.lora.num_train_epochs = epochs
+            arm_cfg.sleep_worker.lora.learning_rate = lr
             arm_cfg.eval_gate.gate_mode = "statistical"
 
             ws = WakeSleepMemoryAgent(config=arm_cfg, backend=gen.backend)
@@ -628,7 +664,13 @@ def run_a6_gate_effectiveness(
                     cand = consolidator.consolidate(active_mems, mixed, cycle=1, mode="peft")
 
                     promoter = ShadowPromoter(arm_cfg.eval_gate, adapter, reg_eval)
-                    dec_gated = promoter.evaluate_and_promote(ws, cand, active_mems, bypass_gate=False)
+                    dec_gated = promoter.evaluate_and_promote(
+                        ws,
+                        cand,
+                        active_mems,
+                        bypass_gate=False,
+                        precomputed_base_regression=base_reg_res,
+                    )
                     gated_records.append(
                         {
                             "seed": seed,
@@ -685,7 +727,7 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path, default=Path("reports/ablation"))
     parser.add_argument("--seeds", type=int, nargs="+", default=[42, 1337, 2026])
     parser.add_argument("--only", nargs="*", default=["a1", "a2", "a34", "a5", "a6"])
-    parser.add_argument("--reg-items", type=int, default=40)
+    parser.add_argument("--reg-items", type=int, default=500)
     args = parser.parse_args()
 
     cfg = load_config(args.config)
