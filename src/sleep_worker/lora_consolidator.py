@@ -411,6 +411,17 @@ class LoRAConsolidator:
             encoding="utf-8",
         )
 
+        train_loss = float(train_out.training_loss)
+        elapsed_sec = round(time.perf_counter() - t0, 2)
+
+        # Explicitly release training GPU memory so multi-cycle/multi-seed runs never spill to CPU
+        import gc
+
+        del trainer, model, base_model
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
         return LoRATrainingResult(
             version=version,
             cycle=cycle,
@@ -425,8 +436,8 @@ class LoRAConsolidator:
             anchor_samples=mixed_report.anchor_count,
             total_samples=mixed_report.total_count,
             replay_ratio=mixed_report.configured_replay_ratio,
-            train_loss=float(train_out.training_loss),
-            elapsed_sec=round(time.perf_counter() - t0, 2),
+            train_loss=train_loss,
+            elapsed_sec=elapsed_sec,
             learned_knowledge=learned_map,
             estimated_forgetting_drift=0.0,
         )

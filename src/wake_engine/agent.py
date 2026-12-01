@@ -326,8 +326,20 @@ class HuggingFaceLoRABackend(BaseInferenceBackend):
         )
 
     def cleanup(self) -> None:
-        """Unload a rejected shadow adapter slot from shared VRAM if present."""
-        if self._shared_holder is None or not self._owned_adapter_name:
+        """Unload a rejected shadow adapter slot or independent shadow model from VRAM."""
+        import gc
+
+        import torch
+
+        if self._shared_holder is None:
+            if hasattr(self, "model") and self.model is not None:
+                del self.model
+                self.model = None
+                gc.collect()
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            return
+        if not self._owned_adapter_name:
             return
         with self._model_lock:
             model = self._shared_holder[0]
