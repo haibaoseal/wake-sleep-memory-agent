@@ -1,0 +1,63 @@
+{
+  "git_commit": "unknown",
+  "seed": 42,
+  "simulated": false,
+  "backend": "hf",
+  "precision": "bf16",
+  "model": "F:/WakeSleep/models/Qwen2.5-0.5B-Instruct",
+  "dataset": "Conflict_Resolution",
+  "sub_datasets": [
+    "factconsolidation_mh_6k",
+    "factconsolidation_mh_32k"
+  ],
+  "total_queries": 200,
+  "parquet_sha256": "24d5c3f09ce0ce15625cb9f8a98f44f0d864ca6c94d7b4ad04eb697ca3a5ff45",
+  "model_window": 32768,
+  "max_context_tokens": 37476,
+  "long_context_executed": false,
+  "wake_phase": "retrieval_plus_state_machine",
+  "results": [
+    {
+      "agent_name": "Pure RAG Baseline",
+      "num_queries": 200,
+      "primary_metric_name": "substring_exact_match",
+      "primary_metric_score": 2.0,
+      "avg_model_chat_tokens": 256.0,
+      "avg_ttft_ms": 24.8,
+      "elapsed_sec": 25.87,
+      "per_context": [
+        {
+          "sub_dataset": "factconsolidation_mh_6k",
+          "num_queries": 100,
+          "official_primary_score_pct": 2.0
+        },
+        {
+          "sub_dataset": "factconsolidation_mh_32k",
+          "num_queries": 100,
+          "official_primary_score_pct": 2.0
+        }
+      ]
+    },
+    {
+      "agent_name": "Wake-Sleep Memory Agent",
+      "num_queries": 200,
+      "primary_metric_name": "substring_exact_match",
+      "primary_metric_score": 5.0,
+      "avg_model_chat_tokens": 272.2,
+      "avg_ttft_ms": 23.82,
+      "elapsed_sec": 31.41,
+      "per_context": [
+        {
+          "sub_dataset": "factconsolidation_mh_6k",
+          "num_queries": 100,
+          "official_primary_score_pct": 4.0
+        },
+        {
+          "sub_dataset": "factconsolidation_mh_32k",
+          "num_queries": 100,
+          "official_primary_score_pct": 6.0
+        }
+      ]
+    }
+  ]
+}

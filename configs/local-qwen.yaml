@@ -1,0 +1,25 @@
+project:
+  third_party_mab_dir: ${WS_MAB_DIR:-third_party/MemoryAgentBench}
+model:
+  backend: hf
+  base_model_name_or_path: ${WS_MODELS:-models}/Qwen2.5-0.5B-Instruct
+  load_in_4bit: false
+  max_new_tokens: 36
+  temperature: 0
+memory_store:
+  sqlite_path: ${WS_HOME:-data}/state/memory.sqlite
+  qdrant_mode: local
+  qdrant_path: ${WS_HOME:-data}/state/qdrant
+  top_k: 3
+sleep_worker:
+  lora:
+    output_dir: ${WS_HOME:-outputs}/adapters
+    r: 8
+    lora_alpha: 16
+    num_train_epochs: 8
+    per_device_train_batch_size: 2
+    gradient_accumulation_steps: 1
+    learning_rate: 0.0002
+api:
+  host: 127.0.0.1
+  port: 8765

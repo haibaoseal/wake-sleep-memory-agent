@@ -1,0 +1,718 @@
+{
+  "model": "F:\\WakeSleep\\models\\Qwen2.5-0.5B-Instruct",
+  "total_gpu_mib": 12282,
+  "background_gpu_mib": 3284,
+  "error": "Service failed to start. See F:\\WakeSleep\\bench\\model-comparison-2026-12-01\\Qwen2.5-0.5B-Instruct\\service.log",
+  "gpu_samples": [
+    {
+      "phase": "startup",
+      "mib_used": 3284,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3284,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3284,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3284,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3276,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3281,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3281,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3281,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3272,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3274,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3274,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3279,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3279,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3279,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3279,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3279,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3277,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3277,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3277,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3277,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3277,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3277,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3277,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3273,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3278,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3280,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3281,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3281,
+      "mib_total": 12282
+    }
+  ]
+}

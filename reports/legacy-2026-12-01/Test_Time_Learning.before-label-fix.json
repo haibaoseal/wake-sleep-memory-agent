@@ -1,0 +1,411 @@
+{
+  "model": "F:/WakeSleep/models/Qwen2.5-0.5B-Instruct",
+  "backend": "hf",
+  "episode": 1,
+  "source": "icl_banking77_5900shot_balance",
+  "parquet_sha256": "5338753be48f925d03318eed66117286e3489025fabe050a547bd086cd7d79c0",
+  "query_ids": [
+    "icl_banking77_5900shot_balance_no0",
+    "icl_banking77_5900shot_balance_no1",
+    "icl_banking77_5900shot_balance_no2",
+    "icl_banking77_5900shot_balance_no3",
+    "icl_banking77_5900shot_balance_no4",
+    "icl_banking77_5900shot_balance_no5",
+    "icl_banking77_5900shot_balance_no6",
+    "icl_banking77_5900shot_balance_no7"
+  ],
+  "context_tokens": 113041,
+  "model_window": 32768,
+  "long_context_executed": false,
+  "wake_phase": "retrieval only",
+  "results": [
+    {
+      "agent_name": "Pure RAG Baseline",
+      "dataset": "Test_Time_Learning",
+      "sub_dataset": "icl_banking77_5900shot_balance",
+      "primary_metric_name": "exact_match",
+      "primary_metric_score": 0.0,
+      "averaged_metrics": {
+        "exact_match": 0.0,
+        "f1": 0.0,
+        "substring_exact_match": 0.0,
+        "rougeL_f1": 0.0,
+        "rougeL_recall": 0.0,
+        "rougeLsum_f1": 0.0,
+        "rougeLsum_recall": 0.0,
+        "input_len": 96.0,
+        "output_len": 6.375,
+        "memory_construction_time": 4.136831200023153,
+        "query_time_len": 0.2109747750000679
+      },
+      "avg_prompt_tokens": 96.0,
+      "avg_ttft_ms": 57.170112499989045,
+      "num_queries": 8,
+      "total_elapsed_sec": 5.87844209999821,
+      "results": [
+        {
+          "output": "label: {no restriction}",
+          "input_len": 94,
+          "output_len": 6,
+          "memory_construction_time": 4.136831200023153,
+          "query_time_len": 0.46050839999952586,
+          "parsed_output": "label: {no restriction}",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "28"
+          ],
+          "query": "Are there restrictions for my disposable card since it does not seem to be working?",
+          "query_id": 0,
+          "qa_pair_id": "icl_banking77_5900shot_balance_no0"
+        },
+        {
+          "output": "```json\n{\"label\":\"{label}:pending\"}\n```",
+          "input_len": 167,
+          "output_len": 12,
+          "memory_construction_time": 4.136831200023153,
+          "query_time_len": 0.3082226000005903,
+          "parsed_output": "```json",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "18"
+          ],
+          "query": "I'm trying to transfer money to another country. It's just pending and not sending. My account details are correct. Please help me.",
+          "query_id": 1,
+          "qa_pair_id": "icl_banking77_5900shot_balance_no1"
+        },
+        {
+          "output": "label: [0]",
+          "input_len": 86,
+          "output_len": 5,
+          "memory_construction_time": 4.136831200023153,
+          "query_time_len": 0.149284399998578,
+          "parsed_output": "label: [0]",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "50"
+          ],
+          "query": "What do I do if I notice a strange withdrawl in my statement?",
+          "query_id": 2,
+          "qa_pair_id": "icl_banking77_5900shot_balance_no2"
+        },
+        {
+          "output": "label: [Verify Identity]",
+          "input_len": 87,
+          "output_len": 6,
+          "memory_construction_time": 4.136831200023153,
+          "query_time_len": 0.16749150000032387,
+          "parsed_output": "label: [Verify Identity]",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "38"
+          ],
+          "query": "I got a message that I need to verify my identity; what do I do?",
+          "query_id": 3,
+          "qa_pair_id": "icl_banking77_5900shot_balance_no3"
+        },
+        {
+          "output": "label: [1]",
+          "input_len": 93,
+          "output_len": 5,
+          "memory_construction_time": 4.136831200023153,
+          "query_time_len": 0.14685319999989588,
+          "parsed_output": "label: [1]",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "22"
+          ],
+          "query": "How do I use the app if I don't have my phone with me?",
+          "query_id": 4,
+          "qa_pair_id": "icl_banking77_5900shot_balance_no4"
+        },
+        {
+          "output": "label: {exchange_rate_difference_reason}",
+          "input_len": 84,
+          "output_len": 8,
+          "memory_construction_time": 4.136831200023153,
+          "query_time_len": 0.1971917000009853,
+          "parsed_output": "label: {exchange_rate_difference_reason}",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "26"
+          ],
+          "query": "why is the exchange rate for a Foreign ATM different",
+          "query_id": 5,
+          "qa_pair_id": "icl_banking77_5900shot_balance_no5"
+        },
+        {
+          "output": "label: [card stuck]",
+          "input_len": 76,
+          "output_len": 6,
+          "memory_construction_time": 4.136831200023153,
+          "query_time_len": 0.159520799999882,
+          "parsed_output": "label: [card stuck]",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "51"
+          ],
+          "query": "What happens if my card is stuck in the ATM?",
+          "query_id": 6,
+          "qa_pair_id": "icl_banking77_5900shot_balance_no6"
+        },
+        {
+          "output": "label: Yes",
+          "input_len": 81,
+          "output_len": 3,
+          "memory_construction_time": 4.136831200023153,
+          "query_time_len": 0.09872560000076191,
+          "parsed_output": "label: Yes",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "10"
+          ],
+          "query": "Is there a discount for frequently exchanging currencies?",
+          "query_id": 7,
+          "qa_pair_id": "icl_banking77_5900shot_balance_no7"
+        }
+      ]
+    },
+    {
+      "agent_name": "Wake-Sleep Memory Agent",
+      "dataset": "Test_Time_Learning",
+      "sub_dataset": "icl_banking77_5900shot_balance",
+      "primary_metric_name": "exact_match",
+      "primary_metric_score": 0.0,
+      "averaged_metrics": {
+        "exact_match": 0.0,
+        "f1": 0.0,
+        "substring_exact_match": 0.0,
+        "rougeL_f1": 0.0,
+        "rougeL_recall": 0.0,
+        "rougeLsum_f1": 0.0,
+        "rougeLsum_recall": 0.0,
+        "input_len": 99.75,
+        "output_len": 6.625,
+        "memory_construction_time": 8.660630099991977,
+        "query_time_len": 0.30650198750072377
+      },
+      "avg_prompt_tokens": 99.75,
+      "avg_ttft_ms": 59.93808750008611,
+      "num_queries": 8,
+      "total_elapsed_sec": 11.115120899998146,
+      "results": [
+        {
+          "output": "label: {no_restrictions}",
+          "input_len": 123,
+          "output_len": 8,
+          "memory_construction_time": 8.660630099991977,
+          "query_time_len": 0.5588967000003322,
+          "parsed_output": "label: {no_restrictions}",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "28"
+          ],
+          "query": "Are there restrictions for my disposable card since it does not seem to be working?",
+          "query_id": 0,
+          "qa_pair_id": "icl_banking77_5900shot_balance_no0"
+        },
+        {
+          "output": "label: {transfer_pending}",
+          "input_len": 113,
+          "output_len": 6,
+          "memory_construction_time": 8.660630099991977,
+          "query_time_len": 0.2560812999981863,
+          "parsed_output": "label: {transfer_pending}",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "18"
+          ],
+          "query": "I'm trying to transfer money to another country. It's just pending and not sending. My account details are correct. Please help me.",
+          "query_id": 1,
+          "qa_pair_id": "icl_banking77_5900shot_balance_no1"
+        },
+        {
+          "output": "label: [Unknown]",
+          "input_len": 98,
+          "output_len": 5,
+          "memory_construction_time": 8.660630099991977,
+          "query_time_len": 0.23503100000016275,
+          "parsed_output": "label: [Unknown]",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "50"
+          ],
+          "query": "What do I do if I notice a strange withdrawl in my statement?",
+          "query_id": 2,
+          "qa_pair_id": "icl_banking77_5900shot_balance_no2"
+        },
+        {
+          "output": "label: {verify_identity}",
+          "input_len": 101,
+          "output_len": 6,
+          "memory_construction_time": 8.660630099991977,
+          "query_time_len": 0.2631558000030054,
+          "parsed_output": "label: {verify_identity}",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "38"
+          ],
+          "query": "I got a message that I need to verify my identity; what do I do?",
+          "query_id": 3,
+          "qa_pair_id": "icl_banking77_5900shot_balance_no3"
+        },
+        {
+          "output": "label: {no_app_with_phone}",
+          "input_len": 107,
+          "output_len": 8,
+          "memory_construction_time": 8.660630099991977,
+          "query_time_len": 0.3058165000002191,
+          "parsed_output": "label: {no_app_with_phone}",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "22"
+          ],
+          "query": "How do I use the app if I don't have my phone with me?",
+          "query_id": 4,
+          "qa_pair_id": "icl_banking77_5900shot_balance_no4"
+        },
+        {
+          "output": "label: {incorrect_exchange_rate}",
+          "input_len": 84,
+          "output_len": 7,
+          "memory_construction_time": 8.660630099991977,
+          "query_time_len": 0.28252060000158963,
+          "parsed_output": "label: {incorrect_exchange_rate}",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "26"
+          ],
+          "query": "why is the exchange rate for a Foreign ATM different",
+          "query_id": 5,
+          "qa_pair_id": "icl_banking77_5900shot_balance_no5"
+        },
+        {
+          "output": "label: {card_stuck}",
+          "input_len": 86,
+          "output_len": 7,
+          "memory_construction_time": 8.660630099991977,
+          "query_time_len": 0.29192429999966407,
+          "parsed_output": "label: {card_stuck}",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "51"
+          ],
+          "query": "What happens if my card is stuck in the ATM?",
+          "query_id": 6,
+          "qa_pair_id": "icl_banking77_5900shot_balance_no6"
+        },
+        {
+          "output": "label: {no_discount}",
+          "input_len": 86,
+          "output_len": 6,
+          "memory_construction_time": 8.660630099991977,
+          "query_time_len": 0.2585897000026307,
+          "parsed_output": "label: {no_discount}",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "10"
+          ],
+          "query": "Is there a discount for frequently exchanging currencies?",
+          "query_id": 7,
+          "qa_pair_id": "icl_banking77_5900shot_balance_no7"
+        }
+      ]
+    }
+  ]
+}

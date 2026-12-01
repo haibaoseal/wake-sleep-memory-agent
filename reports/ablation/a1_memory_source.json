@@ -1,0 +1,110 @@
+{
+  "experiment": "A1_memory_source",
+  "git_commit": "unknown",
+  "seeds": [
+    42,
+    1337,
+    2026
+  ],
+  "simulated": false,
+  "model": "F:/WakeSleep/models/Qwen2.5-0.5B-Instruct",
+  "precision": "bf16",
+  "num_eval_queries": 6,
+  "summary": {
+    "Long-Context": {
+      "accuracy_pct": {
+        "mean": 33.33,
+        "std": 0.0
+      },
+      "ttft_ms": {
+        "mean": 39.59,
+        "std": 28.86
+      },
+      "prompt_tokens": {
+        "mean": 325.33,
+        "std": 0.0
+      },
+      "per_seed_accuracy": [
+        33.33,
+        33.33,
+        33.33
+      ]
+    },
+    "Pure RAG": {
+      "accuracy_pct": {
+        "mean": 0.0,
+        "std": 0.0
+      },
+      "ttft_ms": {
+        "mean": 23.61,
+        "std": 1.24
+      },
+      "prompt_tokens": {
+        "mean": 204.33,
+        "std": 0.0
+      },
+      "per_seed_accuracy": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "Retrieval + StateMachine (No LoRA)": {
+      "accuracy_pct": {
+        "mean": 83.33,
+        "std": 0.0
+      },
+      "ttft_ms": {
+        "mean": 24.61,
+        "std": 1.29
+      },
+      "prompt_tokens": {
+        "mean": 218.33,
+        "std": 0.0
+      },
+      "per_seed_accuracy": [
+        83.33,
+        83.33,
+        83.33
+      ]
+    },
+    "LoRA-only (No Retrieval)": {
+      "accuracy_pct": {
+        "mean": 77.78,
+        "std": 9.62
+      },
+      "ttft_ms": {
+        "mean": 42.11,
+        "std": 2.47
+      },
+      "prompt_tokens": {
+        "mean": 161.33,
+        "std": 0.0
+      },
+      "per_seed_accuracy": [
+        83.33,
+        83.33,
+        66.67
+      ]
+    },
+    "Retrieval + LoRA (Full Wake-Sleep)": {
+      "accuracy_pct": {
+        "mean": 77.78,
+        "std": 9.62
+      },
+      "ttft_ms": {
+        "mean": 41.83,
+        "std": 2.88
+      },
+      "prompt_tokens": {
+        "mean": 161.33,
+        "std": 0.0
+      },
+      "per_seed_accuracy": [
+        83.33,
+        83.33,
+        66.67
+      ]
+    }
+  }
+}

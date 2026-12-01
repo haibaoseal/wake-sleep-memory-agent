@@ -1,0 +1,10 @@
+{
+  "file": "evals/free_text_conflicts_v1.jsonl",
+  "sha256": "c6059f082a19d70e6c626f723a114c6506282acb6b569a7941924f41b2a6451c",
+  "total_items": 105,
+  "counts_by_language": {
+    "en": 35,
+    "zh": 35,
+    "bilingual": 35
+  }
+}

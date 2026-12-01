@@ -1,0 +1,198 @@
+{
+  "bench_identity": {
+    "Conflict_Resolution": [
+      "24d5c3f09ce0ce15625cb9f8a98f44f0d864ca6c94d7b4ad04eb697ca3a5ff45",
+      [
+        "factconsolidation_sh_6k_no0",
+        "factconsolidation_sh_6k_no1",
+        "factconsolidation_sh_6k_no2",
+        "factconsolidation_sh_6k_no3",
+        "factconsolidation_sh_6k_no4",
+        "factconsolidation_sh_6k_no5",
+        "factconsolidation_sh_6k_no6",
+        "factconsolidation_sh_6k_no7"
+      ]
+    ],
+    "Test_Time_Learning": [
+      "5338753be48f925d03318eed66117286e3489025fabe050a547bd086cd7d79c0",
+      [
+        "icl_banking77_5900shot_balance_no0",
+        "icl_banking77_5900shot_balance_no1",
+        "icl_banking77_5900shot_balance_no2",
+        "icl_banking77_5900shot_balance_no3",
+        "icl_banking77_5900shot_balance_no4",
+        "icl_banking77_5900shot_balance_no5",
+        "icl_banking77_5900shot_balance_no6",
+        "icl_banking77_5900shot_balance_no7"
+      ]
+    ]
+  },
+  "models": [
+    {
+      "model": "SmolLM2-360M-Instruct",
+      "weights_bytes": 723674912,
+      "match_before": 5,
+      "match_restart": 5,
+      "restart_no_retrieval_matches": 0,
+      "original_english": true,
+      "original_chinese": false,
+      "warm_ttft_ms": 28.55,
+      "warm_http_ms": 221.23,
+      "wake_gpu_mib": 4033,
+      "sleep_gpu_mib": 5761,
+      "background_gpu_mib": 3057,
+      "sleep_s": 36.93,
+      "decision": {
+        "cycle": 1,
+        "candidate_version": "lora_cycle_1_r3",
+        "promoted": false,
+        "reason": "ROLLED BACK: internalization_gain=+0.00% <= threshold 5.00%; general_regression_drop=10.00% >= max 1.50%",
+        "pre_no_context_acc": 0.0,
+        "post_no_context_acc": 0.0,
+        "internalization_gain": 0.0,
+        "pre_general_acc": 0.3,
+        "post_general_acc": 0.2,
+        "general_regression_drop": 0.1,
+        "promoted_memory_ids": [],
+        "rolled_back": true
+      },
+      "lifecycle": "SmolLM2-360M-Instruct/lifecycle-retry/lifecycle.json",
+      "Conflict_Resolution": {
+        "Pure RAG Baseline": {
+          "count": 8,
+          "score_pct": 75.0
+        },
+        "Wake-Sleep Memory Agent": {
+          "count": 8,
+          "score_pct": 50.0
+        }
+      },
+      "Test_Time_Learning": {
+        "Pure RAG Baseline": {
+          "count": 8,
+          "score_pct": 0.0
+        },
+        "Wake-Sleep Memory Agent": {
+          "count": 8,
+          "score_pct": 0.0
+        }
+      }
+    },
+    {
+      "model": "Qwen2.5-0.5B-Instruct",
+      "weights_bytes": 988097824,
+      "match_before": 6,
+      "match_restart": 6,
+      "restart_no_retrieval_matches": 6,
+      "original_english": true,
+      "original_chinese": true,
+      "warm_ttft_ms": 21.55,
+      "warm_http_ms": 72.48,
+      "wake_gpu_mib": 4323,
+      "sleep_gpu_mib": 6670,
+      "background_gpu_mib": 3059,
+      "sleep_s": 32.82,
+      "decision": {
+        "cycle": 1,
+        "candidate_version": "lora_cycle_1_r3",
+        "promoted": true,
+        "reason": "PASSED gate: internalization_gain=+100.00% (>5.00%), general_drop=0.00% (<1.50%)",
+        "pre_no_context_acc": 0.0,
+        "post_no_context_acc": 1.0,
+        "internalization_gain": 1.0,
+        "pre_general_acc": 0.25,
+        "post_general_acc": 0.35,
+        "general_regression_drop": 0.0,
+        "promoted_memory_ids": [
+          "5f33430a01ae",
+          "894dafb6cf72",
+          "2c9e14cbae33"
+        ],
+        "rolled_back": false
+      },
+      "lifecycle": "Qwen2.5-0.5B-Instruct/lifecycle-retry/lifecycle.json",
+      "Conflict_Resolution": {
+        "Long-Context Baseline": {
+          "count": 8,
+          "score_pct": 37.5
+        },
+        "Pure RAG Baseline": {
+          "count": 8,
+          "score_pct": 25.0
+        },
+        "Wake-Sleep Memory Agent": {
+          "count": 8,
+          "score_pct": 87.5
+        }
+      },
+      "Test_Time_Learning": {
+        "Pure RAG Baseline": {
+          "count": 8,
+          "score_pct": 0.0
+        },
+        "Wake-Sleep Memory Agent": {
+          "count": 8,
+          "score_pct": 0.0
+        }
+      }
+    },
+    {
+      "model": "Qwen2.5-1.5B-Instruct",
+      "weights_bytes": 3087467144,
+      "match_before": 6,
+      "match_restart": 6,
+      "restart_no_retrieval_matches": 6,
+      "original_english": true,
+      "original_chinese": true,
+      "warm_ttft_ms": 26.46,
+      "warm_http_ms": 101.41,
+      "wake_gpu_mib": 6666,
+      "sleep_gpu_mib": 11670,
+      "background_gpu_mib": 3274,
+      "sleep_s": 30.31,
+      "decision": {
+        "cycle": 1,
+        "candidate_version": "lora_cycle_1_r3",
+        "promoted": true,
+        "reason": "PASSED gate: internalization_gain=+100.00% (>5.00%), general_drop=0.00% (<1.50%)",
+        "pre_no_context_acc": 0.0,
+        "post_no_context_acc": 1.0,
+        "internalization_gain": 1.0,
+        "pre_general_acc": 0.5,
+        "post_general_acc": 0.5,
+        "general_regression_drop": 0.0,
+        "promoted_memory_ids": [
+          "e84eab01d265",
+          "0bd25ee31595",
+          "300ea2d10d38"
+        ],
+        "rolled_back": false
+      },
+      "lifecycle": "Qwen2.5-1.5B-Instruct/lifecycle.json",
+      "Conflict_Resolution": {
+        "Long-Context Baseline": {
+          "count": 8,
+          "score_pct": 37.5
+        },
+        "Pure RAG Baseline": {
+          "count": 8,
+          "score_pct": 37.5
+        },
+        "Wake-Sleep Memory Agent": {
+          "count": 8,
+          "score_pct": 100.0
+        }
+      },
+      "Test_Time_Learning": {
+        "Pure RAG Baseline": {
+          "count": 8,
+          "score_pct": 0.0
+        },
+        "Wake-Sleep Memory Agent": {
+          "count": 8,
+          "score_pct": 0.0
+        }
+      }
+    }
+  ]
+}

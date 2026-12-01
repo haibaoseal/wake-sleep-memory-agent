@@ -1,0 +1,59 @@
+{
+  "experiment": "A4_free_text_conflicts",
+  "git_commit": "unknown",
+  "seeds": [
+    42,
+    1337,
+    2026
+  ],
+  "simulated": false,
+  "model": "F:/WakeSleep/models/Qwen2.5-0.5B-Instruct",
+  "precision": "bf16",
+  "dataset": "evals/free_text_conflicts_v1.jsonl",
+  "dataset_sha256": "c6059f082a19d70e6c626f723a114c6506282acb6b569a7941924f41b2a6451c",
+  "num_items": 105,
+  "by_language": {
+    "no_extraction_raw_rag": {
+      "en": {
+        "mean": 28.57,
+        "std": 0.0
+      },
+      "zh": {
+        "mean": 62.86,
+        "std": 0.0
+      },
+      "bilingual": {
+        "mean": 94.29,
+        "std": 0.0
+      }
+    },
+    "regex_state_machine": {
+      "en": {
+        "mean": 94.29,
+        "std": 0.0
+      },
+      "zh": {
+        "mean": 100.0,
+        "std": 0.0
+      },
+      "bilingual": {
+        "mean": 82.86,
+        "std": 0.0
+      }
+    },
+    "llm_json_state_machine": {
+      "en": {
+        "mean": 42.86,
+        "std": 0.0
+      },
+      "zh": {
+        "mean": 57.14,
+        "std": 0.0
+      },
+      "bilingual": {
+        "mean": 68.57,
+        "std": 0.0
+      }
+    }
+  }
+}

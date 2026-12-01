@@ -1,0 +1,18 @@
+{
+  "model": "F:\\WakeSleep\\models\\SmolLM2-360M-Instruct",
+  "total_gpu_mib": 12282,
+  "background_gpu_mib": 3277,
+  "error": "timed out",
+  "gpu_samples": [
+    {
+      "phase": "startup",
+      "mib_used": 3277,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3272,
+      "mib_total": 12282
+    }
+  ]
+}

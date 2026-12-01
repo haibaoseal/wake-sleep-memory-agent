@@ -1,0 +1,937 @@
+{
+  "model": "F:\\WakeSleep\\models\\Qwen2.5-1.5B-Instruct",
+  "total_gpu_mib": 12282,
+  "background_gpu_mib": 3274,
+  "initial_health": {
+    "status": "ok",
+    "backend": "hf",
+    "model": "F:/WakeSleep/models/Qwen2.5-1.5B-Instruct",
+    "active_lora_version": "base",
+    "current_cycle": 0,
+    "memory_status_counts": {
+      "active": 0,
+      "consolidated": 0,
+      "deprecated": 0
+    },
+    "fallback_triggers": 0
+  },
+  "original_english": {
+    "question": "What is the call sign for Juniper Relay?",
+    "accepted_values": [
+      "Amber"
+    ],
+    "matched": true,
+    "answer": "Amber",
+    "input_len": 54,
+    "output_len": 1,
+    "ttft_ms": 311.93,
+    "retrieved_count": 1,
+    "active_lora_version": "base",
+    "http_ms": 567.34
+  },
+  "original_chinese": {
+    "question": "北辰中继站的呼号是什么？",
+    "accepted_values": [
+      "青竹"
+    ],
+    "matched": true,
+    "answer": "青竹。",
+    "input_len": 70,
+    "output_len": 3,
+    "ttft_ms": 25.28,
+    "retrieved_count": 2,
+    "active_lora_version": "base",
+    "http_ms": 96.04
+  },
+  "corrections": {
+    "english": {
+      "inserted_ids": [
+        "300ea2d10d38"
+      ],
+      "deprecated_ids": [
+        "ccf788ae2607"
+      ],
+      "status_counts": {
+        "active": 1,
+        "consolidated": 0,
+        "deprecated": 1
+      },
+      "auto_sleep_recommended": false,
+      "http_ms": 30.95
+    },
+    "chinese": {
+      "inserted_ids": [
+        "0bd25ee31595"
+      ],
+      "deprecated_ids": [
+        "3cb7c6e887c9"
+      ],
+      "status_counts": {
+        "active": 2,
+        "consolidated": 0,
+        "deprecated": 2
+      },
+      "auto_sleep_recommended": false,
+      "http_ms": 20.05
+    }
+  },
+  "before_sleep": [
+    {
+      "question": "What is the call sign for Juniper Relay?",
+      "accepted_values": [
+        "Cobalt"
+      ],
+      "matched": true,
+      "answer": "Cobalt",
+      "input_len": 86,
+      "output_len": 2,
+      "ttft_ms": 25.8,
+      "retrieved_count": 3,
+      "active_lora_version": "base",
+      "http_ms": 106.59
+    },
+    {
+      "question": "北辰中继站的呼号是什么？",
+      "accepted_values": [
+        "白鹭"
+      ],
+      "matched": true,
+      "answer": "白鹭。",
+      "input_len": 86,
+      "output_len": 4,
+      "ttft_ms": 24.66,
+      "retrieved_count": 3,
+      "active_lora_version": "base",
+      "http_ms": 101.46
+    },
+    {
+      "question": "演示项目的验收日是哪一天？",
+      "accepted_values": [
+        "周三",
+        "星期三",
+        "礼拜三",
+        "Wednesday"
+      ],
+      "matched": true,
+      "answer": "周三。",
+      "input_len": 86,
+      "output_len": 3,
+      "ttft_ms": 25.46,
+      "retrieved_count": 3,
+      "active_lora_version": "base",
+      "http_ms": 74.94
+    },
+    {
+      "question": "Give the callsign used by Juniper Relay.",
+      "accepted_values": [
+        "Cobalt"
+      ],
+      "matched": true,
+      "answer": "Cobalt",
+      "input_len": 86,
+      "output_len": 2,
+      "ttft_ms": 28.4,
+      "retrieved_count": 3,
+      "active_lora_version": "base",
+      "http_ms": 110.57
+    },
+    {
+      "question": "请告诉我北辰中继站使用什么呼号。",
+      "accepted_values": [
+        "白鹭"
+      ],
+      "matched": true,
+      "answer": "白鹭。",
+      "input_len": 89,
+      "output_len": 4,
+      "ttft_ms": 27.38,
+      "retrieved_count": 3,
+      "active_lora_version": "base",
+      "http_ms": 101.35
+    },
+    {
+      "question": "演示项目周几验收？",
+      "accepted_values": [
+        "周三",
+        "星期三",
+        "礼拜三",
+        "Wednesday"
+      ],
+      "matched": true,
+      "answer": "周三。",
+      "input_len": 84,
+      "output_len": 3,
+      "ttft_ms": 27.13,
+      "retrieved_count": 3,
+      "active_lora_version": "base",
+      "http_ms": 81.35
+    }
+  ],
+  "sleep": {
+    "decision": {
+      "cycle": 1,
+      "candidate_version": "lora_cycle_1_r3",
+      "promoted": true,
+      "reason": "PASSED gate: internalization_gain=+100.00% (>5.00%), general_drop=0.00% (<1.50%)",
+      "pre_no_context_acc": 0.0,
+      "post_no_context_acc": 1.0,
+      "internalization_gain": 1.0,
+      "pre_general_acc": 0.5,
+      "post_general_acc": 0.5,
+      "general_regression_drop": 0.0,
+      "promoted_memory_ids": [
+        "e84eab01d265",
+        "0bd25ee31595",
+        "300ea2d10d38"
+      ],
+      "rolled_back": false
+    },
+    "episodic_samples": 9,
+    "anchor_samples": 27,
+    "train_loss": 0.40479075607355397,
+    "status_counts": {
+      "active": 0,
+      "consolidated": 3,
+      "deprecated": 2
+    },
+    "active_lora_version": "lora_cycle_1_r3",
+    "http_ms": 30306.29
+  },
+  "after_sleep": [
+    {
+      "question": "What is the call sign for Juniper Relay?",
+      "accepted_values": [
+        "Cobalt"
+      ],
+      "matched": true,
+      "answer": "Cobalt",
+      "input_len": 35,
+      "output_len": 2,
+      "ttft_ms": 46.17,
+      "retrieved_count": 0,
+      "active_lora_version": "lora_cycle_1_r3",
+      "http_ms": 161.28
+    },
+    {
+      "question": "北辰中继站的呼号是什么？",
+      "accepted_values": [
+        "白鹭"
+      ],
+      "matched": true,
+      "answer": "白鹭",
+      "input_len": 35,
+      "output_len": 3,
+      "ttft_ms": 46.19,
+      "retrieved_count": 0,
+      "active_lora_version": "lora_cycle_1_r3",
+      "http_ms": 124.9
+    },
+    {
+      "question": "演示项目的验收日是哪一天？",
+      "accepted_values": [
+        "周三",
+        "星期三",
+        "礼拜三",
+        "Wednesday"
+      ],
+      "matched": true,
+      "answer": "周三",
+      "input_len": 35,
+      "output_len": 2,
+      "ttft_ms": 44.34,
+      "retrieved_count": 0,
+      "active_lora_version": "lora_cycle_1_r3",
+      "http_ms": 87.02
+    },
+    {
+      "question": "Give the callsign used by Juniper Relay.",
+      "accepted_values": [
+        "Cobalt"
+      ],
+      "matched": true,
+      "answer": "Cobalt",
+      "input_len": 35,
+      "output_len": 2,
+      "ttft_ms": 42.04,
+      "retrieved_count": 0,
+      "active_lora_version": "lora_cycle_1_r3",
+      "http_ms": 166.28
+    },
+    {
+      "question": "请告诉我北辰中继站使用什么呼号。",
+      "accepted_values": [
+        "白鹭"
+      ],
+      "matched": true,
+      "answer": "白鹭",
+      "input_len": 38,
+      "output_len": 3,
+      "ttft_ms": 46.57,
+      "retrieved_count": 0,
+      "active_lora_version": "lora_cycle_1_r3",
+      "http_ms": 125.57
+    },
+    {
+      "question": "演示项目周几验收？",
+      "accepted_values": [
+        "周三",
+        "星期三",
+        "礼拜三",
+        "Wednesday"
+      ],
+      "matched": true,
+      "answer": "周三",
+      "input_len": 33,
+      "output_len": 2,
+      "ttft_ms": 43.85,
+      "retrieved_count": 0,
+      "active_lora_version": "lora_cycle_1_r3",
+      "http_ms": 83.52
+    }
+  ],
+  "restart_health": {
+    "status": "ok",
+    "backend": "hf",
+    "model": "F:/WakeSleep/models/Qwen2.5-1.5B-Instruct",
+    "active_lora_version": "lora_cycle_1_r3",
+    "current_cycle": 1,
+    "memory_status_counts": {
+      "active": 0,
+      "consolidated": 3,
+      "deprecated": 2
+    },
+    "fallback_triggers": 0
+  },
+  "after_restart": [
+    {
+      "question": "What is the call sign for Juniper Relay?",
+      "accepted_values": [
+        "Cobalt"
+      ],
+      "matched": true,
+      "answer": "Cobalt",
+      "input_len": 35,
+      "output_len": 2,
+      "ttft_ms": 335.29,
+      "retrieved_count": 0,
+      "active_lora_version": "lora_cycle_1_r3",
+      "http_ms": 681.73
+    },
+    {
+      "question": "北辰中继站的呼号是什么？",
+      "accepted_values": [
+        "白鹭"
+      ],
+      "matched": true,
+      "answer": "白鹭",
+      "input_len": 35,
+      "output_len": 3,
+      "ttft_ms": 48.25,
+      "retrieved_count": 0,
+      "active_lora_version": "lora_cycle_1_r3",
+      "http_ms": 136.37
+    },
+    {
+      "question": "演示项目的验收日是哪一天？",
+      "accepted_values": [
+        "周三",
+        "星期三",
+        "礼拜三",
+        "Wednesday"
+      ],
+      "matched": true,
+      "answer": "周三",
+      "input_len": 35,
+      "output_len": 2,
+      "ttft_ms": 49.99,
+      "retrieved_count": 0,
+      "active_lora_version": "lora_cycle_1_r3",
+      "http_ms": 96.06
+    },
+    {
+      "question": "Give the callsign used by Juniper Relay.",
+      "accepted_values": [
+        "Cobalt"
+      ],
+      "matched": true,
+      "answer": "Cobalt",
+      "input_len": 35,
+      "output_len": 2,
+      "ttft_ms": 51.04,
+      "retrieved_count": 0,
+      "active_lora_version": "lora_cycle_1_r3",
+      "http_ms": 177.5
+    },
+    {
+      "question": "请告诉我北辰中继站使用什么呼号。",
+      "accepted_values": [
+        "白鹭"
+      ],
+      "matched": true,
+      "answer": "白鹭",
+      "input_len": 38,
+      "output_len": 3,
+      "ttft_ms": 47.2,
+      "retrieved_count": 0,
+      "active_lora_version": "lora_cycle_1_r3",
+      "http_ms": 133.73
+    },
+    {
+      "question": "演示项目周几验收？",
+      "accepted_values": [
+        "周三",
+        "星期三",
+        "礼拜三",
+        "Wednesday"
+      ],
+      "matched": true,
+      "answer": "周三",
+      "input_len": 33,
+      "output_len": 2,
+      "ttft_ms": 49.59,
+      "retrieved_count": 0,
+      "active_lora_version": "lora_cycle_1_r3",
+      "http_ms": 93.41
+    }
+  ],
+  "history_after_restart": [
+    {
+      "cycle": 1,
+      "candidate_version": "lora_cycle_1_r3",
+      "promoted": true,
+      "reason": "PASSED gate: internalization_gain=+100.00% (>5.00%), general_drop=0.00% (<1.50%)",
+      "pre_no_context_acc": 0.0,
+      "post_no_context_acc": 1.0,
+      "internalization_gain": 1.0,
+      "pre_general_acc": 0.5,
+      "post_general_acc": 0.5,
+      "general_regression_drop": 0.0,
+      "promoted_memory_ids": [
+        "e84eab01d265",
+        "0bd25ee31595",
+        "300ea2d10d38"
+      ],
+      "rolled_back": false
+    }
+  ],
+  "weights_bytes": 3087467144,
+  "warm_ttft_median_ms": 26.465,
+  "warm_http_median_ms": 101.405,
+  "gpu_samples": [
+    {
+      "phase": "startup",
+      "mib_used": 3274,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3274,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3279,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3279,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3279,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3274,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3274,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3274,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3279,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3279,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3279,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3274,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3274,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3274,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3279,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3279,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3279,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3268,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3272,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3272,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 3277,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 4070,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 6240,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 6591,
+      "mib_total": 12282
+    },
+    {
+      "phase": "startup",
+      "mib_used": 6591,
+      "mib_total": 12282
+    },
+    {
+      "phase": "wake",
+      "mib_used": 6651,
+      "mib_total": 12282
+    },
+    {
+      "phase": "wake",
+      "mib_used": 6666,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 6666,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 6666,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 6661,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 8013,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 9791,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 9796,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11606,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11632,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11627,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11627,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11627,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11633,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11633,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11633,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11633,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11627,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11627,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11632,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11632,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11632,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11632,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11627,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11627,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11632,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11632,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11632,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11632,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11627,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11631,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11662,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11669,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11670,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11670,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11670,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11670,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11670,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11670,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 11652,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 10474,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 8940,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 9603,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 9601,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 9601,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 9596,
+      "mib_total": 12282
+    },
+    {
+      "phase": "train_and_gate",
+      "mib_used": 9596,
+      "mib_total": 12282
+    },
+    {
+      "phase": "after_sleep",
+      "mib_used": 9596,
+      "mib_total": 12282
+    },
+    {
+      "phase": "after_sleep",
+      "mib_used": 9601,
+      "mib_total": 12282
+    },
+    {
+      "phase": "after_sleep",
+      "mib_used": 3046,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 3047,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 3041,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 3041,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 3041,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 3046,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 3063,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 3063,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 3058,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 3058,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 3058,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 3063,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 3063,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 3063,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 3058,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 3058,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 3058,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 3063,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 3063,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 3063,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 3072,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 5253,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 6377,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 6416,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 6416,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 6452,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 6447,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 6447,
+      "mib_total": 12282
+    },
+    {
+      "phase": "restart",
+      "mib_used": 6446,
+      "mib_total": 12282
+    }
+  ]
+}

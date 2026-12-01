@@ -1,0 +1,712 @@
+"""Phase 2 Ablation & Attribution Suite (A1-A6) on real GPU Qwen2.5 (3 seeds each).
+
+Outputs individual JSON reports under `reports/ablation/` with full provenance
+(`git_commit`, `seeds`, `model`, `precision`, `simulated=false`, `mean ± std`):
+  - a1_memory_source.json     : Long-Context / Pure RAG / Retrieval+StateMachine / LoRA-only / Retrieval+LoRA
+  - a2_replay_ratio.json      : 0:1 / 1:1 / 1:3 / 1:5 across 5 cycles on real GSM8K+MMLU regression_v1.jsonl
+  - a3_fact_extraction.json   : Regex vs LLM-JSON vs No-Extraction on non-template updates
+  - a4_free_text_conflicts.json: 105 bilingual coreference+negation dialogues (evals/free_text_conflicts_v1.jsonl)
+  - a5_embedding.json         : hash-384 vs tfidf-dense (and bge-small if locally cached)
+  - a6_gate_effectiveness.json: Statistical gate vs Ungated, logging post-hoc accuracy of rejected candidates
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import re
+import statistics
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+from scripts.run_baselines import LocalHFGenerator, LongContextBaselineAgent, PureRAGBaselineAgent
+from src.config import AppConfig, load_config
+from src.eval_gate.mab_adapter import MABAdapter
+from src.eval_gate.promoter import ShadowPromoter
+from src.eval_gate.regression_eval import RegressionEvaluator
+from src.memory_store.episodic_db import BaseEmbedder, EpisodicMemoryDB, HashTextEmbedder
+from src.memory_store.schema import MemoryStatus
+from src.sleep_worker.data_synthesizer import DataSynthesizer
+from src.sleep_worker.lora_consolidator import LoRAConsolidator, get_git_commit
+from src.sleep_worker.replay_mixer import ReplayMixer
+from src.wake_engine.agent import WakeSleepMemoryAgent
+
+
+def _mean_std(vals: list[float]) -> dict[str, float]:
+    if not vals:
+        return {"mean": 0.0, "std": 0.0}
+    m = statistics.mean(vals)
+    s = statistics.stdev(vals) if len(vals) > 1 else 0.0
+    return {"mean": round(m, 2), "std": round(s, 2)}
+
+
+def _count_chat_tokens(tokenizer: Any, prompt: str) -> int:
+    if getattr(tokenizer, "chat_template", None):
+        return len(
+            tokenizer.apply_chat_template(
+                [{"role": "user", "content": prompt}],
+                tokenize=True,
+                add_generation_prompt=True,
+            )
+        )
+    return len(tokenizer.encode(prompt))
+
+
+class TfidfCharWordEmbedder(BaseEmbedder):
+    """Lightweight sublinear TF-IDF-weighted dense projection embedder (A5 ablation)."""
+
+    def __init__(self, dim: int = 384) -> None:
+        self.dim = dim
+
+    def embed(self, text: str) -> list[float]:
+        vec = [0.0] * self.dim
+        toks = re.findall(r"[a-z0-9\u4e00-\u9fff]+", text.lower())
+        counts: dict[str, int] = {}
+        for t in toks:
+            counts[t] = counts.get(t, 0) + 1
+        for i in range(len(toks) - 1):
+            bg = f"{toks[i]}_{toks[i+1]}"
+            counts[bg] = counts.get(bg, 0) + 1
+        for feat, cnt in counts.items():
+            w = 1.0 + math.log(cnt)
+            h = int.from_bytes(hashlib.sha256(feat.encode("utf-8")).digest()[:8], "little")
+            idx = h % self.dim
+            sign = 1.0 if ((h >> 63) & 1) == 0 else -1.0
+            vec[idx] += sign * w
+        norm = math.sqrt(sum(v * v for v in vec))
+        return [v / norm for v in vec] if norm > 1e-12 else vec
+
+
+# ---------------------------------------------------------------------------
+# A1: Memory Source Attribution
+# ---------------------------------------------------------------------------
+
+def run_a1_memory_source(
+    cfg: AppConfig,
+    gen: LocalHFGenerator,
+    seeds: list[int],
+    out_dir: Path,
+) -> dict[str, Any]:
+    """Compare Long-Context / Pure RAG / Retrieval+SM / LoRA-only / Retrieval+LoRA."""
+    adapter = MABAdapter(cfg.project.third_party_mab_dir)
+    tmpl = adapter.get_prompt_template("factconsolidation_sh_6k", "query", "rag")
+    lc_tmpl = adapter.get_prompt_template("factconsolidation_sh_6k", "query", "Long_context_agent")
+
+    facts_v1 = [
+        "1. The head of Orion Research Lab is Elena Vance.",
+        "2. The primary deployment region of Project Helios is us-east-1.",
+        "3. The default timeout for Gateway Alpha is 30 seconds.",
+        "4. The chief architect of Quantum Grid is Marcus Sterling.",
+        "5. The capital city of Aurelia is Solis.",
+        "6. The release manager for Nova OS is Priya Nair.",
+    ]
+    facts_v2 = [
+        "7. The head of Orion Research Lab is Sofia Alvarez.",
+        "8. The primary deployment region of Project Helios is eu-central-1.",
+        "9. The default timeout for Gateway Alpha is 120 seconds.",
+        "10. The chief architect of Quantum Grid is Hannah Brooks.",
+        "11. The capital city of Aurelia is Valenport.",
+        "12. The release manager for Nova OS is Daniel Cho.",
+    ]
+    eval_qa = [
+        ("Who is the head of Orion Research Lab?", ["Sofia Alvarez"]),
+        ("What is the primary deployment region of Project Helios?", ["eu-central-1"]),
+        ("What is the default timeout for Gateway Alpha?", ["120 seconds"]),
+        ("Who is the chief architect of Quantum Grid?", ["Hannah Brooks"]),
+        ("What is the capital city of Aurelia?", ["Valenport"]),
+        ("Who is the release manager for Nova OS?", ["Daniel Cho"]),
+    ]
+
+    per_arm_scores: dict[str, list[float]] = {
+        "Long-Context": [],
+        "Pure RAG": [],
+        "Retrieval + StateMachine (No LoRA)": [],
+        "LoRA-only (No Retrieval)": [],
+        "Retrieval + LoRA (Full Wake-Sleep)": [],
+    }
+    per_arm_ttft: dict[str, list[float]] = {k: [] for k in per_arm_scores}
+    per_arm_toks: dict[str, list[float]] = {k: [] for k in per_arm_scores}
+
+    def _score_agent(agent: Any, template: str) -> tuple[float, float, float]:
+        hits = 0
+        ttfts: list[float] = []
+        toks: list[int] = []
+        for idx, (q, ans) in enumerate(eval_qa):
+            resp = agent.query(q, template, context_id=0, query_id=idx)
+            sc, _ = adapter.score_prediction(resp, ans, "factconsolidation_sh_6k")
+            hits += int(sc.get("substring_exact_match", 0.0) >= 1.0)
+            ttfts.append(resp.ttft_ms)
+            toks.append(resp.input_len)
+        return (
+            100.0 * hits / len(eval_qa),
+            statistics.mean(ttfts),
+            statistics.mean(toks),
+        )
+
+    for seed in seeds:
+        # 1. Long-Context
+        lc = LongContextBaselineAgent(gen)
+        lc.memorize("\n".join(facts_v1), 0)
+        lc.memorize("\n".join(facts_v2), 1)
+        acc, ttft, toks = _score_agent(lc, lc_tmpl)
+        per_arm_scores["Long-Context"].append(acc)
+        per_arm_ttft["Long-Context"].append(ttft)
+        per_arm_toks["Long-Context"].append(toks)
+
+        # 2. Pure RAG
+        rag = PureRAGBaselineAgent(gen, top_k=3)
+        rag.memorize("\n".join(facts_v1), 0)
+        rag.memorize("\n".join(facts_v2), 1)
+        acc, ttft, toks = _score_agent(rag, tmpl)
+        per_arm_scores["Pure RAG"].append(acc)
+        per_arm_ttft["Pure RAG"].append(ttft)
+        per_arm_toks["Pure RAG"].append(toks)
+
+        # 3. Retrieval + StateMachine (No LoRA)
+        arm_cfg = cfg.model_copy(deep=True)
+        arm_cfg.memory_store.sqlite_path = ":memory:"
+        arm_cfg.memory_store.qdrant_mode = "memory"
+        arm_cfg.project.seed = seed
+        ws = WakeSleepMemoryAgent(config=arm_cfg, backend=gen.backend)
+        try:
+            ws.memorize("\n".join(facts_v1), 0)
+            ws.memorize("\n".join(facts_v2), 1)
+            acc, ttft, toks = _score_agent(ws, tmpl)
+            per_arm_scores["Retrieval + StateMachine (No LoRA)"].append(acc)
+            per_arm_ttft["Retrieval + StateMachine (No LoRA)"].append(ttft)
+            per_arm_toks["Retrieval + StateMachine (No LoRA)"].append(toks)
+
+            # Train real LoRA on active v2 facts with 1:3 replay
+            with tempfile.TemporaryDirectory() as tmpd:
+                arm_cfg.sleep_worker.lora.output_dir = tmpd
+                arm_cfg.sleep_worker.lora.num_train_epochs = 6
+                active_mems = ws.db.list_memories(status=MemoryStatus.ACTIVE)
+                synth = DataSynthesizer(views_per_memory=3)
+                mixed = ReplayMixer(replay_ratio=3.0, seed=seed).mix(
+                    synth.synthesize_batch(active_mems), cycle=1
+                )
+                consolidator = LoRAConsolidator(arm_cfg.sleep_worker.lora, arm_cfg.model)
+                res = consolidator.consolidate(active_mems, mixed, cycle=1, mode="peft")
+
+                shadow = gen.backend.for_evaluation()
+                try:
+                    shadow.hot_swap_lora(res.version, res.adapter_path)
+
+                    # 4. LoRA-only (retrieval disabled: mark consolidated so active=0)
+                    ws_lora = WakeSleepMemoryAgent(config=arm_cfg, db=ws.db, backend=shadow)
+                    ws_lora.db.mark_consolidated([m.memory_id for m in active_mems], cycle=1)
+                    # Disable fallback to measure pure parametric LoRA recall
+                    ws_lora.gate.config.uncertainty_fallback_threshold = -1.0
+                    acc, ttft, toks = _score_agent(ws_lora, tmpl)
+                    per_arm_scores["LoRA-only (No Retrieval)"].append(acc)
+                    per_arm_ttft["LoRA-only (No Retrieval)"].append(ttft)
+                    per_arm_toks["LoRA-only (No Retrieval)"].append(toks)
+
+                    # 5. Retrieval + LoRA (uncertainty fallback enabled)
+                    ws_lora.gate.config.uncertainty_fallback_threshold = 0.65
+                    acc, ttft, toks = _score_agent(ws_lora, tmpl)
+                    per_arm_scores["Retrieval + LoRA (Full Wake-Sleep)"].append(acc)
+                    per_arm_ttft["Retrieval + LoRA (Full Wake-Sleep)"].append(ttft)
+                    per_arm_toks["Retrieval + LoRA (Full Wake-Sleep)"].append(toks)
+                finally:
+                    if hasattr(shadow, "cleanup"):
+                        shadow.cleanup()
+        finally:
+            ws.db.close()
+
+    summary = {
+        arm: {
+            "accuracy_pct": _mean_std(per_arm_scores[arm]),
+            "ttft_ms": _mean_std(per_arm_ttft[arm]),
+            "prompt_tokens": _mean_std(per_arm_toks[arm]),
+            "per_seed_accuracy": [round(x, 2) for x in per_arm_scores[arm]],
+        }
+        for arm in per_arm_scores
+    }
+    report = {
+        "experiment": "A1_memory_source",
+        "git_commit": get_git_commit(),
+        "seeds": seeds,
+        "simulated": False,
+        "model": cfg.model.base_model_name_or_path,
+        "precision": "4bit_nf4" if cfg.model.load_in_4bit else "bf16",
+        "num_eval_queries": len(eval_qa),
+        "summary": summary,
+    }
+    out_path = out_dir / "a1_memory_source.json"
+    out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"[A1] Saved {out_path}")
+    return report
+
+
+# ---------------------------------------------------------------------------
+# A2: Replay Ratio Ablation (0:1, 1:1, 1:3, 1:5 across 5 cycles on real regression_v1)
+# ---------------------------------------------------------------------------
+
+def run_a2_replay_ratio(
+    cfg: AppConfig,
+    gen: LocalHFGenerator,
+    seeds: list[int],
+    out_dir: Path,
+    reg_items: int = 40,
+) -> dict[str, Any]:
+    """Evaluate 0:1 / 1:1 / 1:3 / 1:5 replay ratios across 5 cycles on real GSM8K+MMLU."""
+    ratios = [0.0, 1.0, 3.0, 5.0]
+    reg_eval = RegressionEvaluator.from_jsonl("evals/regression_v1.jsonl", max_items=reg_items)
+    base_reg = reg_eval.evaluate(gen.backend).overall_accuracy
+
+    facts_by_cycle = [
+        ["1. The head of Orion Research Lab is Elena Vance.", "2. The default timeout for Gateway Alpha is 30 seconds."],
+        ["3. The primary deployment region of Project Helios is us-east-1.", "4. The head of Orion Research Lab is Dr. Kenji Sato."],
+        ["5. The chief architect of Quantum Grid is Hannah Brooks.", "6. The default timeout for Gateway Alpha is 90 seconds."],
+        ["7. The backup storage engine for VaultDB is PebbleDB.", "8. The primary deployment region of Project Helios is eu-central-1."],
+        ["9. The release manager for Nova OS is Daniel Cho.", "10. The head of Orion Research Lab is Sofia Alvarez."],
+    ]
+
+    results_by_ratio: dict[str, Any] = {}
+    for ratio in ratios:
+        key = f"{int(ratio)}:1" if ratio == 0 else f"1:{int(ratio)}"
+        seed_drops: list[float] = []
+        seed_final_reg: list[float] = []
+        seed_held_out_int: list[float] = []
+
+        for seed in seeds:
+            arm_cfg = cfg.model_copy(deep=True)
+            arm_cfg.memory_store.sqlite_path = ":memory:"
+            arm_cfg.memory_store.qdrant_mode = "memory"
+            arm_cfg.project.seed = seed
+            arm_cfg.sleep_worker.lora.num_train_epochs = 2
+            ws = WakeSleepMemoryAgent(config=arm_cfg, backend=gen.backend)
+            prev_adapter: str | None = None
+            try:
+                with tempfile.TemporaryDirectory() as tmpd:
+                    arm_cfg.sleep_worker.lora.output_dir = tmpd
+                    consolidator = LoRAConsolidator(arm_cfg.sleep_worker.lora, arm_cfg.model)
+                    synth = DataSynthesizer(views_per_memory=3)
+                    mixer = ReplayMixer(replay_ratio=ratio, seed=seed)
+
+                    for c_idx, facts in enumerate(facts_by_cycle, start=1):
+                        ws.memorize("\n".join(facts), chunk_idx=c_idx - 1)
+                        active_mems = ws.db.list_memories(status=MemoryStatus.ACTIVE)
+                        mixed = mixer.mix(synth.synthesize_batch(active_mems), cycle=c_idx)
+                        res = consolidator.consolidate(
+                            active_mems, mixed, cycle=c_idx, mode="peft", previous_adapter=prev_adapter
+                        )
+                        prev_adapter = res.adapter_path
+                        ws.db.mark_consolidated([m.memory_id for m in active_mems], cycle=c_idx)
+
+                    # Evaluate final cycle-5 adapter on real regression_v1 slice + held-out internalization
+                    shadow = gen.backend.for_evaluation()
+                    try:
+                        assert prev_adapter is not None
+                        shadow.hot_swap_lora(f"final_r{int(ratio)}_s{seed}", prev_adapter)
+                        final_reg = reg_eval.evaluate(shadow).overall_accuracy
+                        drop_pct = round((base_reg - final_reg) * 100.0, 2)
+                        seed_drops.append(drop_pct)
+                        seed_final_reg.append(round(final_reg * 100.0, 2))
+
+                        # Held-out internalization on latest consolidated facts
+                        promoter = ShadowPromoter(arm_cfg.eval_gate, MABAdapter(), reg_eval)
+                        cons_mems = ws.db.list_memories(status=MemoryStatus.CONSOLIDATED)
+                        # Temporarily score held-out prompts on consolidated latest memories
+                        for m in cons_mems:
+                            m.status = MemoryStatus.ACTIVE
+                        int_acc, _ = promoter._eval_no_context_internalization(shadow, cons_mems)
+                        seed_held_out_int.append(round(int_acc * 100.0, 2))
+                    finally:
+                        if hasattr(shadow, "cleanup"):
+                            shadow.cleanup()
+            finally:
+                ws.db.close()
+
+        results_by_ratio[key] = {
+            "replay_ratio": ratio,
+            "baseline_general_acc_pct": round(base_reg * 100.0, 2),
+            "final_general_acc_pct": _mean_std(seed_final_reg),
+            "general_forgetting_drop_pct": _mean_std(seed_drops),
+            "held_out_internalization_pct": _mean_std(seed_held_out_int),
+            "per_seed_drops": seed_drops,
+        }
+
+    report = {
+        "experiment": "A2_replay_ratio",
+        "git_commit": get_git_commit(),
+        "seeds": seeds,
+        "cycles": 5,
+        "simulated": False,
+        "model": cfg.model.base_model_name_or_path,
+        "precision": "4bit_nf4" if cfg.model.load_in_4bit else "bf16",
+        "regression_source": "evals/regression_v1.jsonl",
+        "regression_eval_items": reg_items,
+        "results": results_by_ratio,
+    }
+    out_path = out_dir / "a2_replay_ratio.json"
+    out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"[A2] Saved {out_path}")
+    return report
+
+
+# ---------------------------------------------------------------------------
+# A3 & A4: Fact Extraction Ablation + Free-Text Bilingual Generalization (105 items)
+# ---------------------------------------------------------------------------
+
+def _llm_extract_json(backend: Any, turn_text: str, last_entity: str = "") -> tuple[str, str]:
+    ctx_hint = f"Previous entity in conversation: {last_entity}\n" if last_entity else ""
+    prompt = (
+        "Extract the subject+attribute key and its NEW current value (ignore negated/old values) "
+        'as JSON with keys "entity_key" and "fact_value". Output JSON only.\n'
+        'Example 1: Text: "Demo App is no longer using red for theme color; switched to green." '
+        '-> {"entity_key": "demo app theme color", "fact_value": "green"}\n'
+        'Example 2: Text: "示例服务不再使用旧端口作为监听端口，已切换为8080。" '
+        '-> {"entity_key": "示例服务 监听端口", "fact_value": "8080"}\n'
+        f"{ctx_hint}"
+        f"Text: {turn_text}\nJSON:"
+    )
+    raw, _, _ = backend.generate(prompt, max_new_tokens=64)
+    m = re.search(r"\{.*?\}", raw, flags=re.DOTALL)
+    if m:
+        try:
+            obj = json.loads(m.group(0))
+            ek = re.sub(r"\s+", " ", re.sub(r"[^\w\s\-]", " ", str(obj.get("entity_key", "")).lower())).strip()
+            fv = str(obj.get("fact_value", "")).strip().rstrip(".。")
+            if ek and fv:
+                return ek, fv
+        except Exception:
+            pass
+    return "", ""
+
+
+def run_a3_and_a4_free_text(
+    cfg: AppConfig,
+    gen: LocalHFGenerator,
+    seeds: list[int],
+    out_dir: Path,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Run A3 (Regex vs LLM-JSON vs No-Extraction) & A4 (105 bilingual free-text conflicts)."""
+    ft_path = Path("evals/free_text_conflicts_v1.jsonl")
+    ft_sha = hashlib.sha256(ft_path.read_bytes()).hexdigest()
+    items = [json.loads(ln) for ln in ft_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+
+    modes = ["no_extraction_raw_rag", "regex_state_machine", "llm_json_state_machine"]
+    mode_accs: dict[str, list[float]] = {m: [] for m in modes}
+    mode_by_lang: dict[str, dict[str, list[float]]] = {
+        m: {"en": [], "zh": [], "bilingual": []} for m in modes
+    }
+
+    for seed in seeds:
+        for mode in modes:
+            hits = 0
+            lang_hits = {"en": 0, "zh": 0, "bilingual": 0}
+            lang_tot = {"en": 0, "zh": 0, "bilingual": 0}
+
+            for item in items:
+                lang = str(item["language"])
+                lang_tot[lang] += 1
+                turns: list[str] = list(item["turns"])
+                question = str(item["question"])
+                expected = str(item["answer"]).strip().lower()
+
+                arm_cfg = cfg.model_copy(deep=True)
+                arm_cfg.memory_store.sqlite_path = ":memory:"
+                arm_cfg.memory_store.qdrant_mode = "memory"
+                db = EpisodicMemoryDB(arm_cfg.memory_store)
+                try:
+                    if mode == "no_extraction_raw_rag":
+                        for ti, t in enumerate(turns):
+                            db.upsert_memory(entity_key=f"raw_{item['id']}_{ti}", content=t)
+                        retrieved = db.search(question, top_k=3, allowed_statuses=[MemoryStatus.ACTIVE])
+                        ctx = "\n".join(r.content for r, _ in retrieved)
+                    elif mode == "regex_state_machine":
+                        ws = WakeSleepMemoryAgent(config=arm_cfg, db=db, backend=gen.backend)
+                        for ti, t in enumerate(turns):
+                            ws.memorize(t, chunk_idx=ti)
+                        retrieved_g = ws.gate.retrieve(question, top_k=3)
+                        ctx = ws.gate.format_context(retrieved_g)
+                    else:
+                        # LLM structured JSON extraction -> conflict override on extracted entity_key
+                        last_ek = ""
+                        for ti, t in enumerate(turns):
+                            ek, fv = _llm_extract_json(gen.backend, t, last_entity=last_ek)
+                            if ek:
+                                last_ek = ek
+                                db.upsert_memory(entity_key=ek, content=f"{ek} = {fv}", fact_value=fv)
+                            else:
+                                db.upsert_memory(entity_key=f"fallback_{item['id']}_{ti}", content=t)
+                        retrieved = db.search(question, top_k=3, allowed_statuses=[MemoryStatus.ACTIVE])
+                        ctx = "\n".join(r.content for r, _ in retrieved)
+
+                    prompt = (
+                        "Answer concisely using only the latest updated information in the memory.\n"
+                        f"[Memory]\n{ctx}\n\nQuestion: {question}\nAnswer:"
+                    )
+                    pred, _, _ = gen.backend.generate(prompt, max_new_tokens=24)
+                    ok = int(expected in pred.lower())
+                    hits += ok
+                    lang_hits[lang] += ok
+                finally:
+                    db.close()
+
+            mode_accs[mode].append(round(100.0 * hits / len(items), 2))
+            for lang in ("en", "zh", "bilingual"):
+                mode_by_lang[mode][lang].append(
+                    round(100.0 * lang_hits[lang] / max(1, lang_tot[lang]), 2)
+                )
+
+    a3_report = {
+        "experiment": "A3_fact_extraction",
+        "git_commit": get_git_commit(),
+        "seeds": seeds,
+        "simulated": False,
+        "model": cfg.model.base_model_name_or_path,
+        "precision": "4bit_nf4" if cfg.model.load_in_4bit else "bf16",
+        "dataset": "evals/free_text_conflicts_v1.jsonl",
+        "dataset_sha256": ft_sha,
+        "num_items": len(items),
+        "summary": {
+            m: {
+                "overall_accuracy_pct": _mean_std(mode_accs[m]),
+                "per_seed": mode_accs[m],
+            }
+            for m in modes
+        },
+    }
+    a4_report = {
+        "experiment": "A4_free_text_conflicts",
+        "git_commit": get_git_commit(),
+        "seeds": seeds,
+        "simulated": False,
+        "model": cfg.model.base_model_name_or_path,
+        "precision": "4bit_nf4" if cfg.model.load_in_4bit else "bf16",
+        "dataset": "evals/free_text_conflicts_v1.jsonl",
+        "dataset_sha256": ft_sha,
+        "num_items": len(items),
+        "by_language": {
+            m: {lang: _mean_std(mode_by_lang[m][lang]) for lang in ("en", "zh", "bilingual")}
+            for m in modes
+        },
+    }
+    (out_dir / "a3_fact_extraction.json").write_text(
+        json.dumps(a3_report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    (out_dir / "a4_free_text_conflicts.json").write_text(
+        json.dumps(a4_report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    print(f"[A3 & A4] Saved {out_dir / 'a3_fact_extraction.json'} and a4_free_text_conflicts.json")
+    return a3_report, a4_report
+
+
+# ---------------------------------------------------------------------------
+# A5: Embedding Ablation
+# ---------------------------------------------------------------------------
+
+def run_a5_embedding(
+    cfg: AppConfig,
+    gen: LocalHFGenerator,
+    seeds: list[int],
+    out_dir: Path,
+) -> dict[str, Any]:
+    """Compare HashTextEmbedder vs TfidfCharWordEmbedder (and bge-small if cached)."""
+    ft_path = Path("evals/free_text_conflicts_v1.jsonl")
+    items = [json.loads(ln) for ln in ft_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+
+    embedders: dict[str, BaseEmbedder] = {
+        "hash_384": HashTextEmbedder(dim=384),
+        "tfidf_sublinear_384": TfidfCharWordEmbedder(dim=384),
+    }
+    notes: list[str] = []
+    for label, model_name in [
+        ("bge_small_en_v1.5", "BAAI/bge-small-en-v1.5"),
+        ("bge_m3", "BAAI/bge-m3"),
+    ]:
+        try:
+            from src.memory_store.episodic_db import SentenceTransformerEmbedder
+
+            embedders[label] = SentenceTransformerEmbedder(model_name)
+        except Exception as exc:
+            notes.append(f"{model_name} skipped: {type(exc).__name__}: {exc}")
+
+    summary: dict[str, Any] = {}
+    for name, emb in embedders.items():
+        r1_list: list[float] = []
+        r3_list: list[float] = []
+        for _seed in seeds:
+            arm_cfg = cfg.model_copy(deep=True)
+            arm_cfg.memory_store.sqlite_path = ":memory:"
+            arm_cfg.memory_store.qdrant_mode = "memory"
+            db = EpisodicMemoryDB(arm_cfg.memory_store, embedder=emb)
+            try:
+                for it in items:
+                    db.upsert_memory(
+                        entity_key=str(it["entity_key"]),
+                        content=f"{it['entity_key']}: {it['answer']}",
+                        fact_value=str(it["answer"]),
+                    )
+                hit1, hit3 = 0, 0
+                for it in items:
+                    res = db.search(str(it["question"]), top_k=3, allowed_statuses=[MemoryStatus.ACTIVE])
+                    keys = [r.entity_key for r, _ in res]
+                    target = str(it["entity_key"]).strip().lower()
+                    if keys[:1] and keys[0] == target:
+                        hit1 += 1
+                    if target in keys[:3]:
+                        hit3 += 1
+                r1_list.append(round(100.0 * hit1 / len(items), 2))
+                r3_list.append(round(100.0 * hit3 / len(items), 2))
+            finally:
+                db.close()
+        summary[name] = {
+            "recall_at_1_pct": _mean_std(r1_list),
+            "recall_at_3_pct": _mean_std(r3_list),
+        }
+
+    report = {
+        "experiment": "A5_embedding",
+        "git_commit": get_git_commit(),
+        "seeds": seeds,
+        "simulated": False,
+        "dataset": "evals/free_text_conflicts_v1.jsonl",
+        "num_items": len(items),
+        "notes": notes,
+        "summary": summary,
+    }
+    out_path = out_dir / "a5_embedding.json"
+    out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"[A5] Saved {out_path}")
+    return report
+
+
+# ---------------------------------------------------------------------------
+# A6: Gate Effectiveness (Gated vs Ungated + post-hoc audit of rejected candidates)
+# ---------------------------------------------------------------------------
+
+def run_a6_gate_effectiveness(
+    cfg: AppConfig,
+    gen: LocalHFGenerator,
+    seeds: list[int],
+    out_dir: Path,
+    reg_items: int = 40,
+) -> dict[str, Any]:
+    """Compare statistical gate vs bypass_gate, recording post-hoc metrics of rejected candidates."""
+    reg_eval = RegressionEvaluator.from_jsonl("evals/regression_v1.jsonl", max_items=reg_items)
+    adapter = MABAdapter(cfg.project.third_party_mab_dir)
+
+    facts = [
+        "1. The head of Orion Research Lab is Sofia Alvarez.",
+        "2. The default timeout for Gateway Alpha is 120 seconds.",
+        "3. The backup storage engine for VaultDB is PebbleDB.",
+    ]
+
+    # Candidate A: under-trained / 0:1 no-replay (expected to fail statistical gate)
+    # Candidate B: 1:3 replay, 8 epochs (expected to pass or be audited honestly)
+    gated_records: list[dict[str, Any]] = []
+    ungated_records: list[dict[str, Any]] = []
+
+    for seed in seeds:
+        for label, ratio, epochs in [("weak_no_replay_1ep", 0.0, 1), ("replay_1to3_8ep", 3.0, 8)]:
+            arm_cfg = cfg.model_copy(deep=True)
+            arm_cfg.memory_store.sqlite_path = ":memory:"
+            arm_cfg.memory_store.qdrant_mode = "memory"
+            arm_cfg.project.seed = seed
+            arm_cfg.sleep_worker.lora.num_train_epochs = epochs
+            arm_cfg.eval_gate.gate_mode = "statistical"
+
+            ws = WakeSleepMemoryAgent(config=arm_cfg, backend=gen.backend)
+            try:
+                ws.memorize("\n".join(facts), 0)
+                active_mems = ws.db.list_memories(status=MemoryStatus.ACTIVE)
+                synth = DataSynthesizer(views_per_memory=3)
+                mixed = ReplayMixer(replay_ratio=ratio, seed=seed).mix(
+                    synth.synthesize_batch(active_mems), cycle=1
+                )
+                with tempfile.TemporaryDirectory() as tmpd:
+                    arm_cfg.sleep_worker.lora.output_dir = tmpd
+                    consolidator = LoRAConsolidator(arm_cfg.sleep_worker.lora, arm_cfg.model)
+                    cand = consolidator.consolidate(active_mems, mixed, cycle=1, mode="peft")
+
+                    promoter = ShadowPromoter(arm_cfg.eval_gate, adapter, reg_eval)
+                    dec_gated = promoter.evaluate_and_promote(ws, cand, active_mems, bypass_gate=False)
+                    gated_records.append(
+                        {
+                            "seed": seed,
+                            "candidate_type": label,
+                            "promoted": dec_gated.promoted,
+                            "rolled_back": dec_gated.rolled_back,
+                            "held_out_gain_pct": round(dec_gated.internalization_gain * 100.0, 2),
+                            "general_drop_pct": round(dec_gated.general_regression_drop * 100.0, 2),
+                            "drop_upper_95_pct": round(dec_gated.regression_drop_upper_95 * 100.0, 2),
+                            "mcnemar_p": dec_gated.regression_mcnemar_p,
+                            "reason": dec_gated.reason,
+                        }
+                    )
+                    # Post-hoc record for ungated deployment of exact same candidate
+                    ungated_records.append(
+                        {
+                            "seed": seed,
+                            "candidate_type": label,
+                            "would_deploy_with_held_out_acc_pct": round(dec_gated.post_no_context_acc * 100.0, 2),
+                            "would_deploy_with_general_acc_pct": round(dec_gated.post_general_acc * 100.0, 2),
+                            "would_deploy_with_general_drop_pct": round(dec_gated.general_regression_drop * 100.0, 2),
+                        }
+                    )
+            finally:
+                ws.db.close()
+
+    rejected = [r for r in gated_records if r["rolled_back"]]
+    accepted = [r for r in gated_records if r["promoted"]]
+    report = {
+        "experiment": "A6_gate_effectiveness",
+        "git_commit": get_git_commit(),
+        "seeds": seeds,
+        "simulated": False,
+        "model": cfg.model.base_model_name_or_path,
+        "precision": "4bit_nf4" if cfg.model.load_in_4bit else "bf16",
+        "regression_eval_items": reg_items,
+        "total_candidates": len(gated_records),
+        "accepted_count": len(accepted),
+        "rejected_count": len(rejected),
+        "rejected_mean_held_out_gain_pct": _mean_std([r["held_out_gain_pct"] for r in rejected]),
+        "accepted_mean_held_out_gain_pct": _mean_std([r["held_out_gain_pct"] for r in accepted]),
+        "gated_decisions": gated_records,
+        "ungated_posthoc_outcomes": ungated_records,
+    }
+    out_path = out_dir / "a6_gate_effectiveness.json"
+    out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"[A6] Saved {out_path}")
+    return report
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", default="configs/local-qwen.yaml")
+    parser.add_argument("--output-dir", type=Path, default=Path("reports/ablation"))
+    parser.add_argument("--seeds", type=int, nargs="+", default=[42, 1337, 2026])
+    parser.add_argument("--only", nargs="*", default=["a1", "a2", "a34", "a5", "a6"])
+    parser.add_argument("--reg-items", type=int, default=40)
+    args = parser.parse_args()
+
+    cfg = load_config(args.config)
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    t0 = time.perf_counter()
+
+    gen = LocalHFGenerator(cfg)
+    selected = set(args.only)
+    if "a1" in selected:
+        run_a1_memory_source(cfg, gen, args.seeds, args.output_dir)
+    if "a2" in selected:
+        run_a2_replay_ratio(cfg, gen, args.seeds, args.output_dir, reg_items=args.reg_items)
+    if "a34" in selected:
+        run_a3_and_a4_free_text(cfg, gen, args.seeds, args.output_dir)
+    if "a5" in selected:
+        run_a5_embedding(cfg, gen, args.seeds, args.output_dir)
+    if "a6" in selected:
+        run_a6_gate_effectiveness(cfg, gen, args.seeds, args.output_dir, reg_items=args.reg_items)
+
+    print(f"All selected ablations completed in {time.perf_counter() - t0:.1f}s")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,38 @@
+{
+  "experiment": "precision_4bit_vs_bf16",
+  "git_commit": "unknown",
+  "seed": 42,
+  "simulated": false,
+  "model": "F:/WakeSleep/models/Qwen2.5-0.5B-Instruct",
+  "regression_eval_items": 200,
+  "results": [
+    {
+      "load_in_4bit": false,
+      "precision": "bf16",
+      "train_loss": 0.5073,
+      "train_elapsed_sec": 21.11,
+      "total_elapsed_sec": 45.48,
+      "peak_allocated_vram_mb": 2986.9,
+      "held_out_pre_acc_pct": 0.0,
+      "held_out_post_acc_pct": 88.89,
+      "general_pre_acc_pct": 13.5,
+      "general_post_acc_pct": 26.0,
+      "promoted": true,
+      "data_sha256": "4ce51fbe6cf05af89ff91b3f480308cfede97a53028d98d5b8aff104f44431c7"
+    },
+    {
+      "load_in_4bit": true,
+      "precision": "4bit_nf4",
+      "train_loss": 0.5468,
+      "train_elapsed_sec": 27.16,
+      "total_elapsed_sec": 48.23,
+      "peak_allocated_vram_mb": 2222.9,
+      "held_out_pre_acc_pct": 0.0,
+      "held_out_post_acc_pct": 77.78,
+      "general_pre_acc_pct": 20.0,
+      "general_post_acc_pct": 22.5,
+      "promoted": false,
+      "data_sha256": "4343310f8891a55234f81ac3eaefd2916d9afbd08220c15a1a6654d73d014b0e"
+    }
+  ]
+}

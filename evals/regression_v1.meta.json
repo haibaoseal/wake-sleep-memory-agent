@@ -1,0 +1,13 @@
+{
+  "file": "evals/regression_v1.jsonl",
+  "sha256": "33f5dc5326453645ce04cd623bb0c9c90514eb1f60aab46b59f14ac7c66da5f2",
+  "seed": 42,
+  "total_items": 500,
+  "gsm8k_count": 250,
+  "mmlu_count": 250,
+  "anchor_overlap_count": 0,
+  "sources": [
+    "openai/gsm8k:main:test",
+    "cais/mmlu:all:test"
+  ]
+}

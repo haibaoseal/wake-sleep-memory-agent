@@ -1,0 +1,136 @@
+{
+  "experiment": "A6_gate_effectiveness",
+  "git_commit": "unknown",
+  "seeds": [
+    42,
+    1337,
+    2026
+  ],
+  "simulated": false,
+  "model": "F:/WakeSleep/models/Qwen2.5-0.5B-Instruct",
+  "precision": "bf16",
+  "regression_eval_items": 500,
+  "total_candidates": 6,
+  "accepted_count": 3,
+  "rejected_count": 3,
+  "rejected_mean_held_out_gain_pct": {
+    "mean": 0.0,
+    "std": 0.0
+  },
+  "accepted_mean_held_out_gain_pct": {
+    "mean": 81.48,
+    "std": 12.83
+  },
+  "gated_decisions": [
+    {
+      "seed": 42,
+      "candidate_type": "weak_no_replay_1ep",
+      "promoted": false,
+      "rolled_back": true,
+      "held_out_gain_pct": 0.0,
+      "general_drop_pct": 0.0,
+      "drop_upper_95_pct": 0.0,
+      "mcnemar_p": 0.110184,
+      "reason": "ROLLED BACK (mode=statistical, int_gain=+0.00% (95%CI [+0.00%,+0.00%], lower95=+0.00%, n=9), reg_drop=0.00% (upper95=0.00%, mcnemar_p=0.1102, n=500)): internalization failed (lower95=+0.00%, gain=+0.00%)"
+    },
+    {
+      "seed": 42,
+      "candidate_type": "replay_1to3_8ep",
+      "promoted": true,
+      "rolled_back": false,
+      "held_out_gain_pct": 88.89,
+      "general_drop_pct": 0.0,
+      "drop_upper_95_pct": 0.0,
+      "mcnemar_p": 0.0,
+      "reason": "PASSED gate: mode=statistical, int_gain=+88.89% (95%CI [+66.67%,+100.00%], lower95=+66.67%, n=9), reg_drop=0.00% (upper95=0.00%, mcnemar_p=0.0000, n=500)"
+    },
+    {
+      "seed": 1337,
+      "candidate_type": "weak_no_replay_1ep",
+      "promoted": false,
+      "rolled_back": true,
+      "held_out_gain_pct": 0.0,
+      "general_drop_pct": 0.0,
+      "drop_upper_95_pct": 0.0,
+      "mcnemar_p": 0.072951,
+      "reason": "ROLLED BACK (mode=statistical, int_gain=+0.00% (95%CI [+0.00%,+0.00%], lower95=+0.00%, n=9), reg_drop=0.00% (upper95=0.00%, mcnemar_p=0.0730, n=500)): internalization failed (lower95=+0.00%, gain=+0.00%)"
+    },
+    {
+      "seed": 1337,
+      "candidate_type": "replay_1to3_8ep",
+      "promoted": true,
+      "rolled_back": false,
+      "held_out_gain_pct": 88.89,
+      "general_drop_pct": 0.0,
+      "drop_upper_95_pct": 0.0,
+      "mcnemar_p": 0.0,
+      "reason": "PASSED gate: mode=statistical, int_gain=+88.89% (95%CI [+66.67%,+100.00%], lower95=+66.67%, n=9), reg_drop=0.00% (upper95=0.00%, mcnemar_p=0.0000, n=500)"
+    },
+    {
+      "seed": 2026,
+      "candidate_type": "weak_no_replay_1ep",
+      "promoted": false,
+      "rolled_back": true,
+      "held_out_gain_pct": 0.0,
+      "general_drop_pct": 0.0,
+      "drop_upper_95_pct": 0.0,
+      "mcnemar_p": 0.00956,
+      "reason": "ROLLED BACK (mode=statistical, int_gain=+0.00% (95%CI [+0.00%,+0.00%], lower95=+0.00%, n=9), reg_drop=0.00% (upper95=0.00%, mcnemar_p=0.0096, n=500)): internalization failed (lower95=+0.00%, gain=+0.00%)"
+    },
+    {
+      "seed": 2026,
+      "candidate_type": "replay_1to3_8ep",
+      "promoted": true,
+      "rolled_back": false,
+      "held_out_gain_pct": 66.67,
+      "general_drop_pct": 0.0,
+      "drop_upper_95_pct": 0.0,
+      "mcnemar_p": 0.0,
+      "reason": "PASSED gate: mode=statistical, int_gain=+66.67% (95%CI [+33.33%,+88.89%], lower95=+33.33%, n=9), reg_drop=0.00% (upper95=0.00%, mcnemar_p=0.0000, n=500)"
+    }
+  ],
+  "ungated_posthoc_outcomes": [
+    {
+      "seed": 42,
+      "candidate_type": "weak_no_replay_1ep",
+      "would_deploy_with_held_out_acc_pct": 0.0,
+      "would_deploy_with_general_acc_pct": 13.4,
+      "would_deploy_with_general_drop_pct": 0.0
+    },
+    {
+      "seed": 42,
+      "candidate_type": "replay_1to3_8ep",
+      "would_deploy_with_held_out_acc_pct": 88.89,
+      "would_deploy_with_general_acc_pct": 25.6,
+      "would_deploy_with_general_drop_pct": 0.0
+    },
+    {
+      "seed": 1337,
+      "candidate_type": "weak_no_replay_1ep",
+      "would_deploy_with_held_out_acc_pct": 0.0,
+      "would_deploy_with_general_acc_pct": 13.8,
+      "would_deploy_with_general_drop_pct": 0.0
+    },
+    {
+      "seed": 1337,
+      "candidate_type": "replay_1to3_8ep",
+      "would_deploy_with_held_out_acc_pct": 88.89,
+      "would_deploy_with_general_acc_pct": 23.6,
+      "would_deploy_with_general_drop_pct": 0.0
+    },
+    {
+      "seed": 2026,
+      "candidate_type": "weak_no_replay_1ep",
+      "would_deploy_with_held_out_acc_pct": 0.0,
+      "would_deploy_with_general_acc_pct": 15.0,
+      "would_deploy_with_general_drop_pct": 0.0
+    },
+    {
+      "seed": 2026,
+      "candidate_type": "replay_1to3_8ep",
+      "would_deploy_with_held_out_acc_pct": 66.67,
+      "would_deploy_with_general_acc_pct": 23.4,
+      "would_deploy_with_general_drop_pct": 0.0
+    }
+  ]
+}

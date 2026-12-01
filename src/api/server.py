@@ -1,0 +1,557 @@
+"""FastAPI service: versioned /v1 API, /healthz, /readyz, Prometheus /metrics, auth, and SleepJobQueue."""
+
+from __future__ import annotations
+
+import hmac
+import json
+import logging
+import os
+import time
+import uuid
+from threading import Lock
+from typing import Any
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, PlainTextResponse
+from pydantic import BaseModel, Field
+
+from src.config import AppConfig, load_config
+from src.eval_gate.mab_adapter import MABAdapter
+from src.eval_gate.promoter import PromotionDecision, ShadowPromoter
+from src.eval_gate.regression_eval import RegressionEvaluator
+from src.memory_store.schema import MemoryStatus
+from src.registry import AdapterRecord, AdapterRegistry
+from src.sleep_worker.data_synthesizer import DataSynthesizer
+from src.sleep_worker.job_queue import SleepJobQueue
+from src.sleep_worker.lora_consolidator import LoRAConsolidator
+from src.sleep_worker.replay_mixer import ReplayMixer
+from src.wake_engine.agent import WakeSleepMemoryAgent
+
+logger = logging.getLogger("wake_sleep.api")
+
+
+# ---------------------------------------------------------------------------
+# Prometheus-compatible Lightweight In-Process Metrics Registry
+# ---------------------------------------------------------------------------
+
+class MetricsCollector:
+    """Thread-safe Prometheus text-format metrics collector."""
+
+    TTFT_BUCKETS = (10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0)
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self.requests_total: int = 0
+        self.retrieved_memories_total: int = 0
+        self.gate_promotions_total: int = 0
+        self.gate_rejections_total: int = 0
+        self.oom_rollbacks_total: int = 0
+        self.ttft_count: int = 0
+        self.ttft_sum: float = 0.0
+        self.ttft_buckets: dict[float, int] = {b: 0 for b in self.TTFT_BUCKETS}
+
+    def observe_query(self, retrieved_count: int, ttft_ms: float) -> None:
+        with self._lock:
+            self.requests_total += 1
+            self.retrieved_memories_total += retrieved_count
+            self.ttft_count += 1
+            self.ttft_sum += ttft_ms
+            for b in self.TTFT_BUCKETS:
+                if ttft_ms <= b:
+                    self.ttft_buckets[b] += 1
+
+    def record_gate(self, promoted: bool) -> None:
+        with self._lock:
+            if promoted:
+                self.gate_promotions_total += 1
+            else:
+                self.gate_rejections_total += 1
+
+    def record_oom(self) -> None:
+        with self._lock:
+            self.oom_rollbacks_total += 1
+
+    def render_prometheus(self, active_memories: int, consolidated_memories: int) -> str:
+        gpu_vram_mb = 0.0
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                gpu_vram_mb = round(torch.cuda.memory_allocated() / (1024 * 1024), 2)
+        except Exception:
+            pass
+
+        with self._lock:
+            lines = [
+                "# HELP ws_queries_total Total wake queries served",
+                "# TYPE ws_queries_total counter",
+                f"ws_queries_total {self.requests_total}",
+                "# HELP ws_retrieved_memories_total Total episodic memories injected into prompts",
+                "# TYPE ws_retrieved_memories_total counter",
+                f"ws_retrieved_memories_total {self.retrieved_memories_total}",
+                "# HELP ws_gate_promotions_total Total LoRA adapters promoted by shadow gate",
+                "# TYPE ws_gate_promotions_total counter",
+                f"ws_gate_promotions_total {self.gate_promotions_total}",
+                "# HELP ws_gate_rejections_total Total LoRA adapters rejected by shadow gate",
+                "# TYPE ws_gate_rejections_total counter",
+                f"ws_gate_rejections_total {self.gate_rejections_total}",
+                "# HELP ws_oom_rollbacks_total Total Sleep jobs rolled back due to OOM",
+                "# TYPE ws_oom_rollbacks_total counter",
+                f"ws_oom_rollbacks_total {self.oom_rollbacks_total}",
+                "# HELP ws_memories_active Current count of ACTIVE episodic memories",
+                "# TYPE ws_memories_active gauge",
+                f"ws_memories_active {active_memories}",
+                "# HELP ws_memories_consolidated Current count of CONSOLIDATED memories",
+                "# TYPE ws_memories_consolidated gauge",
+                f"ws_memories_consolidated {consolidated_memories}",
+                "# HELP ws_gpu_vram_allocated_mb Allocated CUDA VRAM in MiB",
+                "# TYPE ws_gpu_vram_allocated_mb gauge",
+                f"ws_gpu_vram_allocated_mb {gpu_vram_mb}",
+                "# HELP ws_ttft_ms First-token latency histogram in milliseconds",
+                "# TYPE ws_ttft_ms histogram",
+            ]
+            for b in self.TTFT_BUCKETS:
+                lines.append(f'ws_ttft_ms_bucket{{le="{b:g}"}} {self.ttft_buckets[b]}')
+            lines.append(f'ws_ttft_ms_bucket{{le="+Inf"}} {self.ttft_count}')
+            lines.append(f"ws_ttft_ms_sum {self.ttft_sum:.3f}")
+            lines.append(f"ws_ttft_ms_count {self.ttft_count}")
+            return "\n".join(lines) + "\n"
+
+
+# ---------------------------------------------------------------------------
+# Request / Response Models
+# ---------------------------------------------------------------------------
+
+class IngestRequest(BaseModel):
+    text: str = Field(..., description="Raw fact chunk or user correction statement")
+    entity_key: str | None = Field(default=None, description="Optional explicit entity key for override")
+    fact_value: str = Field(default="", description="Optional explicit fact value")
+    source: str = Field(default="api_wake")
+
+
+class IngestResponse(BaseModel):
+    inserted_ids: list[str]
+    deprecated_ids: list[str]
+    status_counts: dict[str, int]
+    auto_sleep_recommended: bool
+
+
+class QueryRequest(BaseModel):
+    question: str
+    sub_dataset: str = "factconsolidation_sh_6k"
+
+
+class QueryResponse(BaseModel):
+    answer: str
+    input_len: int
+    output_len: int
+    ttft_ms: float
+    retrieved_count: int
+    active_lora_version: str
+
+
+class SleepTriggerRequest(BaseModel):
+    replay_ratio: float | None = Field(default=None, ge=0.0, description="Override configured replay_ratio")
+    sub_dataset: str = "factconsolidation_sh_6k"
+    bypass_gate: bool = False
+
+
+class SleepTriggerResponse(BaseModel):
+    job_id: str = ""
+    decision: PromotionDecision
+    episodic_samples: int
+    anchor_samples: int
+    train_loss: float
+    status_counts: dict[str, int]
+    active_lora_version: str
+
+
+# ---------------------------------------------------------------------------
+# Service Container
+# ---------------------------------------------------------------------------
+
+class WakeSleepService:
+    """Coordinates online Wake agent, offline Sleep consolidation, Registry, and Audit."""
+
+    def __init__(self, config: AppConfig) -> None:
+        self.config = config
+        self.agent = WakeSleepMemoryAgent(config=config)
+        self.adapter = MABAdapter(config.project.third_party_mab_dir)
+        self.synthesizer = DataSynthesizer(
+            views_per_memory=config.sleep_worker.synthesizer_views_per_memory,
+            query_template=self.adapter.get_prompt_template(
+                config.eval_gate.mab_default_sub_dataset, "query", "rag"
+            ),
+        )
+        self.consolidator = LoRAConsolidator(config.sleep_worker.lora, config.model)
+        self.promoter = ShadowPromoter(
+            config.eval_gate, self.adapter, RegressionEvaluator()
+        )
+        self.metrics = MetricsCollector()
+        self.job_queue = SleepJobQueue(self.agent.db._conn)
+        self.job_queue.recover_stale_jobs()
+        self.registry = AdapterRegistry(self.agent.db._sqlite_path)
+        self.serving_adapter_path: str | None = None
+        self.sleep_cycle_counter: int = 0
+        self._sleep_lock = Lock()
+        self._restore_published_state()
+
+    def _restore_published_state(self) -> None:
+        row = self.agent.db.serving_adapter()
+        if row is None:
+            return
+        if row["base"] != self.config.model.base_model_name_or_path:
+            raise RuntimeError(
+                f"Published adapter {row['version']} belongs to {row['base']}, "
+                f"not {self.config.model.base_model_name_or_path}"
+            )
+        self.agent.hot_swap_lora(row["version"], row["path"])
+        self.agent.current_cycle = int(row["cycle"])
+        self.serving_adapter_path = str(row["path"])
+
+    def ingest(self, req: IngestRequest) -> IngestResponse:
+        with self.agent.state_lock:
+            if req.entity_key:
+                rec, dep_ids = self.agent.record_correction(
+                    entity_key=req.entity_key,
+                    new_content=req.text,
+                    fact_value=req.fact_value,
+                )
+                inserted_ids = [rec.memory_id]
+            else:
+                recs, dep_ids = self.agent.trajectory_logger.ingest_chunk(
+                    chunk=req.text,
+                    source=req.source,
+                    consolidation_cycle=self.agent.current_cycle,
+                )
+                inserted_ids = [r.memory_id for r in recs]
+
+            counts = self.agent.db.count_by_status()
+            self.agent.db.audit.append(
+                event_type="memory.ingested",
+                entity_id=",".join(inserted_ids),
+                payload={"deprecated_ids": dep_ids, "source": req.source},
+            )
+        return IngestResponse(
+            inserted_ids=inserted_ids,
+            deprecated_ids=dep_ids,
+            status_counts=counts,
+            auto_sleep_recommended=counts["active"] >= self.config.api.auto_sleep_active_threshold,
+        )
+
+    def query(self, req: QueryRequest) -> QueryResponse:
+        tmpl = self.adapter.get_prompt_template(req.sub_dataset, "query", "rag")
+        resp = self.agent.query(req.question, tmpl)
+        self.metrics.observe_query(resp.retrieved_count, resp.ttft_ms)
+        return QueryResponse(
+            answer=resp.output,
+            input_len=resp.input_len,
+            output_len=resp.output_len,
+            ttft_ms=round(resp.ttft_ms, 2),
+            retrieved_count=resp.retrieved_count,
+            active_lora_version=resp.active_lora_version,
+        )
+
+    def trigger_sleep(self, req: SleepTriggerRequest) -> SleepTriggerResponse:
+        if req.bypass_gate and self.config.model.backend != "mock":
+            raise HTTPException(422, "Gate bypass is available only for mock ablations")
+        if not self._sleep_lock.acquire(blocking=False):
+            raise HTTPException(409, "A sleep cycle is already running")
+        try:
+            return self._run_sleep(req)
+        finally:
+            self._sleep_lock.release()
+
+    def _run_sleep(self, req: SleepTriggerRequest) -> SleepTriggerResponse:
+        with self.agent.state_lock:
+            active_mems = self.agent.db.list_memories(status=MemoryStatus.ACTIVE)
+        if not active_mems:
+            raise HTTPException(409, "No active memories to consolidate")
+
+        ratio = (
+            req.replay_ratio
+            if req.replay_ratio is not None
+            else self.config.sleep_worker.replay_ratio
+        )
+        try:
+            job = self.job_queue.enqueue_and_start(replay_ratio=ratio)
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+        cycle = self.agent.db.reserve_cycle()
+        self.sleep_cycle_counter = cycle
+        try:
+            sft_examples = self.synthesizer.synthesize_batch(active_mems)
+            mixer = ReplayMixer(replay_ratio=ratio, seed=self.config.project.seed)
+            mixed = mixer.mix(sft_examples, cycle=cycle)
+
+            train_result = self.consolidator.consolidate(
+                active_memories=active_mems,
+                mixed_report=mixed,
+                cycle=cycle,
+                mode="mock" if self.config.model.backend == "mock" else "peft",
+                previous_adapter=self.serving_adapter_path,
+            )
+            decision = self.promoter.evaluate_and_promote(
+                agent=self.agent,
+                candidate=train_result,
+                target_memories=active_mems,
+                sub_dataset=req.sub_dataset,
+                bypass_gate=req.bypass_gate,
+            )
+            self.agent.db.record_decision(cycle, decision.model_dump_json())
+            self.metrics.record_gate(decision.promoted)
+
+            self.registry.register(
+                AdapterRecord(
+                    version=train_result.version,
+                    parent_version=train_result.parent_version,
+                    adapter_path=train_result.adapter_path,
+                    base_model=self.config.model.base_model_name_or_path,
+                    precision=train_result.precision,
+                    data_sha256=train_result.data_sha256,
+                    git_commit=train_result.git_commit,
+                    gate_report=decision.model_dump(),
+                    publisher="shadow_promoter",
+                    is_active=decision.promoted,
+                )
+            )
+            if decision.promoted:
+                self.registry.promote(train_result.version, actor="shadow_promoter")
+                if self.config.model.backend != "mock":
+                    self.serving_adapter_path = train_result.adapter_path
+
+            resp = SleepTriggerResponse(
+                job_id=job.job_id,
+                decision=decision,
+                episodic_samples=mixed.episodic_count,
+                anchor_samples=mixed.anchor_count,
+                train_loss=train_result.train_loss,
+                status_counts=self.agent.db.count_by_status(),
+                active_lora_version=self.agent.backend.active_lora_version,
+            )
+            self.job_queue.complete(job.job_id, decision.model_dump())
+            return resp
+        except MemoryError as exc:
+            self.metrics.record_oom()
+            self.job_queue.fail(job.job_id, f"OOM: {exc}", oom=True)
+            self.agent.db.audit.append(
+                event_type="sleep.oom_rolled_back",
+                entity_id=job.job_id,
+                payload={"error": str(exc)},
+            )
+            try:
+                import torch
+
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except Exception:
+                pass
+            raise HTTPException(503, f"Sleep training OOM rolled back: {exc}") from exc
+        except Exception as exc:
+            is_cuda_oom = "out of memory" in str(exc).lower()
+            if is_cuda_oom:
+                self.metrics.record_oom()
+            self.job_queue.fail(job.job_id, str(exc), oom=is_cuda_oom)
+            raise
+
+    def readiness(self) -> tuple[bool, dict[str, Any]]:
+        checks: dict[str, Any] = {}
+        ok = True
+        try:
+            counts = self.agent.db.count_by_status()
+            checks["sqlite"] = {"ok": True, "counts": counts}
+        except Exception as exc:
+            ok = False
+            checks["sqlite"] = {"ok": False, "error": str(exc)}
+        try:
+            cols = [c.name for c in self.agent.db._qdrant.get_collections().collections]
+            checks["qdrant"] = {"ok": self.agent.db._collection in cols}
+            if not checks["qdrant"]["ok"]:
+                ok = False
+        except Exception as exc:
+            ok = False
+            checks["qdrant"] = {"ok": False, "error": str(exc)}
+        checks["backend"] = {
+            "ok": self.agent.backend is not None,
+            "type": self.config.model.backend,
+            "active_lora_version": self.agent.backend.active_lora_version,
+        }
+        return ok, checks
+
+
+# ---------------------------------------------------------------------------
+# FastAPI App Factory (Versioned /v1 + Legacy Routes + Auth + Structured Logs)
+# ---------------------------------------------------------------------------
+
+def _verify_api_key(authorization: str | None = Header(default=None)) -> None:
+    expected = os.environ.get("WS_API_KEY", "").strip()
+    if not expected:
+        return  # Local dev mode: auth disabled unless WS_API_KEY is configured
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(401, "Missing or malformed Bearer token")
+    token = authorization[7:].strip()
+    if not hmac.compare_digest(token, expected):
+        raise HTTPException(401, "Invalid API key")
+
+
+def create_app(config: AppConfig | None = None) -> FastAPI:
+    cfg = config or load_config(os.environ.get("WAKE_SLEEP_CONFIG", "configs/default.yaml"))
+    service = WakeSleepService(cfg)
+
+    app = FastAPI(
+        title="Wake-Sleep Memory Agent API",
+        version="0.2.0",
+        description="Online gated episodic memory inference + offline replay-mixed LoRA consolidation.",
+    )
+    app.state.service = service
+
+    @app.middleware("http")
+    async def structured_logging_middleware(request: Request, call_next: Any) -> Any:
+        req_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+        request.state.request_id = req_id
+        t0 = time.perf_counter()
+        response = await call_next(request)
+        dur_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        response.headers["X-Request-ID"] = req_id
+        logger.info(
+            json.dumps(
+                {
+                    "request_id": req_id,
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status": response.status_code,
+                    "duration_ms": dur_ms,
+                }
+            )
+        )
+        return response
+
+    @app.exception_handler(HTTPException)
+    async def uniform_http_exception_handler(request: Request, exc: HTTPException) -> JSONResponse:
+        req_id = getattr(request.state, "request_id", "")
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "error": {
+                    "code": exc.status_code,
+                    "message": str(exc.detail),
+                    "request_id": req_id,
+                },
+                "detail": exc.detail,
+            },
+        )
+
+    # --- Probes & Metrics (unauthenticated) ---
+
+    @app.get("/healthz")
+    @app.get("/health")
+    def health() -> dict[str, Any]:
+        with service.agent.state_lock:
+            return {
+                "status": "ok",
+                "backend": service.config.model.backend,
+                "model": service.config.model.base_model_name_or_path,
+                "active_lora_version": service.agent.backend.active_lora_version,
+                "current_cycle": service.agent.current_cycle,
+                "memory_status_counts": service.agent.db.count_by_status(),
+                "fallback_triggers": service.agent.fallback_triggers,
+            }
+
+    @app.get("/readyz")
+    def readyz() -> JSONResponse:
+        ok, checks = service.readiness()
+        return JSONResponse(
+            status_code=200 if ok else 503,
+            content={"ready": ok, "checks": checks},
+        )
+
+    @app.get("/metrics", response_class=PlainTextResponse)
+    def metrics() -> PlainTextResponse:
+        counts = service.agent.db.count_by_status()
+        text = service.metrics.render_prometheus(
+            active_memories=counts.get("active", 0),
+            consolidated_memories=counts.get("consolidated", 0),
+        )
+        return PlainTextResponse(content=text, media_type="text/plain; version=0.0.4")
+
+    # --- Wake & Memory Routes (/v1 + legacy aliases) ---
+
+    @app.post("/v1/wake/ingest", response_model=IngestResponse, dependencies=[Depends(_verify_api_key)])
+    @app.post("/wake/ingest", response_model=IngestResponse, dependencies=[Depends(_verify_api_key)])
+    def wake_ingest(req: IngestRequest) -> IngestResponse:
+        return service.ingest(req)
+
+    @app.post("/v1/wake/query", response_model=QueryResponse, dependencies=[Depends(_verify_api_key)])
+    @app.post("/wake/query", response_model=QueryResponse, dependencies=[Depends(_verify_api_key)])
+    def wake_query(req: QueryRequest) -> QueryResponse:
+        return service.query(req)
+
+    @app.get("/v1/memories", dependencies=[Depends(_verify_api_key)])
+    @app.get("/memories", dependencies=[Depends(_verify_api_key)])
+    def list_memories(
+        status: MemoryStatus | None = Query(default=None),
+        limit: int = Query(default=100, ge=1, le=500),
+    ) -> dict[str, Any]:
+        with service.agent.state_lock:
+            recs = service.agent.db.list_memories(status=status, limit=limit)
+            transitions = service.agent.db.get_transition_logs(limit=50)
+            return {
+                "counts": service.agent.db.count_by_status(),
+                "memories": [r.model_dump() for r in recs],
+                "recent_transitions": [t.model_dump() for t in transitions],
+            }
+
+    @app.post("/v1/memories/reconcile", dependencies=[Depends(_verify_api_key)])
+    def reconcile_memories() -> dict[str, int]:
+        with service.agent.state_lock:
+            return service.agent.db.reconcile()
+
+    # --- Sleep & Registry & Audit Routes ---
+
+    @app.post("/v1/sleep/trigger", response_model=SleepTriggerResponse, dependencies=[Depends(_verify_api_key)])
+    @app.post("/sleep/trigger", response_model=SleepTriggerResponse, dependencies=[Depends(_verify_api_key)])
+    def sleep_trigger(req: SleepTriggerRequest) -> SleepTriggerResponse:
+        return service.trigger_sleep(req)
+
+    @app.get("/v1/sleep/history", dependencies=[Depends(_verify_api_key)])
+    @app.get("/sleep/history", dependencies=[Depends(_verify_api_key)])
+    def sleep_history() -> list[dict[str, Any]]:
+        return service.agent.db.decision_history()
+
+    @app.get("/v1/sleep/jobs", dependencies=[Depends(_verify_api_key)])
+    def sleep_jobs(limit: int = Query(default=50, ge=1, le=200)) -> list[dict[str, Any]]:
+        return [j.model_dump() for j in service.job_queue.list_jobs(limit=limit)]
+
+    @app.get("/v1/adapters", dependencies=[Depends(_verify_api_key)])
+    def list_adapters() -> list[dict[str, Any]]:
+        return [a.model_dump() for a in service.registry.list_adapters()]
+
+    @app.post("/v1/adapters/{version}/promote", dependencies=[Depends(_verify_api_key)])
+    def promote_adapter(version: str) -> dict[str, Any]:
+        try:
+            rec = service.registry.promote(version, actor="api")
+            return rec.model_dump()
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+    @app.post("/v1/adapters/{version}/rollback", dependencies=[Depends(_verify_api_key)])
+    def rollback_adapter(version: str) -> dict[str, Any]:
+        try:
+            rec = service.registry.rollback(version, actor="api")
+            return rec.model_dump()
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+    @app.get("/v1/audit/events", dependencies=[Depends(_verify_api_key)])
+    def audit_events(limit: int = Query(default=100, ge=1, le=1000)) -> list[dict[str, Any]]:
+        return [e.model_dump() for e in service.agent.db.audit.list_events(limit=limit)]
+
+    @app.get("/v1/audit/verify", dependencies=[Depends(_verify_api_key)])
+    def audit_verify() -> dict[str, Any]:
+        return service.agent.db.audit.verify_chain().model_dump()
+
+    return app
+
+
+app = create_app()

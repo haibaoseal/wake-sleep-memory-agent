@@ -1,0 +1,131 @@
+"""Typed configuration loader for Wake-Sleep Memory Agent."""
+
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+from pydantic import BaseModel, Field
+
+_ENV_VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-(.*?))?\}")
+
+
+def _expand_env(value: Any) -> Any:
+    """Recursively expand `${VAR}` and `${VAR:-default}` placeholders in loaded YAML."""
+    if isinstance(value, str):
+        def _replace(match: re.Match[str]) -> str:
+            var_name = match.group(1)
+            default_val = match.group(2)
+            env_val = os.environ.get(var_name)
+            if env_val is not None and env_val != "":
+                return env_val
+            return default_val if default_val is not None else match.group(0)
+
+        return _ENV_VAR_RE.sub(_replace, value)
+    if isinstance(value, dict):
+        return {k: _expand_env(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_expand_env(v) for v in value]
+    return value
+
+
+class ProjectConfig(BaseModel):
+    name: str = "wake-sleep-memory-agent"
+    seed: int = 42
+    output_dir: str = "outputs"
+    data_dir: str = "data"
+    third_party_mab_dir: str = "third_party/MemoryAgentBench"
+
+
+class ModelConfig(BaseModel):
+    backend: Literal["mock", "hf", "vllm", "openai"] = "mock"
+    base_model_name_or_path: str = "Qwen/Qwen2.5-3B-Instruct"
+    api_base_url: str = "http://localhost:8000/v1"
+    api_key_env: str = "OPENAI_API_KEY"
+    load_in_4bit: bool = True
+    max_new_tokens: int = 64
+    temperature: float = 0.0
+    context_window_limit: int = 8192
+
+
+class MemoryStoreConfig(BaseModel):
+    sqlite_path: str = "data/memory_state.db"
+    qdrant_mode: Literal["memory", "local", "remote"] = "memory"
+    qdrant_path: str = "data/qdrant_storage"
+    qdrant_url: str = "http://localhost:6333"
+    collection_name: str = "episodic_memories"
+    embedding_backend: Literal["hash", "sentence_transformers"] = "hash"
+    embedding_model: str = "BAAI/bge-small-en-v1.5"
+    embedding_dim: int = 384
+    top_k: int = 5
+
+
+class GatingConfig(BaseModel):
+    filter_consolidated: bool = True
+    consolidated_score_penalty: float = 0.15
+    uncertainty_fallback_threshold: float = 0.65
+    max_context_tokens: int = 2048
+
+
+class LoRAConfig(BaseModel):
+    r: int = 16
+    lora_alpha: int = 32
+    lora_dropout: float = 0.05
+    target_modules: list[str] = Field(
+        default_factory=lambda: ["q_proj", "k_proj", "v_proj", "o_proj"]
+    )
+    learning_rate: float = 2.0e-4
+    num_train_epochs: int = 3
+    per_device_train_batch_size: int = 4
+    gradient_accumulation_steps: int = 4
+    output_dir: str = "outputs/lora_adapters"
+
+
+class SleepWorkerConfig(BaseModel):
+    synthesizer_views_per_memory: int = 3
+    replay_ratio: float = 3.0
+    anchor_dataset_name: str = "gsm8k_mmlu_anchor"
+    lora: LoRAConfig = Field(default_factory=LoRAConfig)
+
+
+class EvalGateConfig(BaseModel):
+    mab_default_split: str = "Conflict_Resolution"
+    mab_default_sub_dataset: str = "factconsolidation_sh_6k"
+    mab_ttl_split: str = "Test_Time_Learning"
+    mab_ttl_sub_dataset: str = "icl_banking77_5900shot_balance"
+    max_test_queries: int = 100
+    gate_mode: Literal["statistical", "legacy"] = "statistical"
+    bootstrap_resamples: int = 2000
+    min_internalization_gain: float = 0.05
+    max_general_regression_drop: float = 0.015
+    regression_subset_size: int = 500
+    regression_eval_path: str = "evals/regression_v1.jsonl"
+
+
+class APIConfig(BaseModel):
+    host: str = "0.0.0.0"
+    port: int = 8080
+    auto_sleep_active_threshold: int = 20
+
+
+class AppConfig(BaseModel):
+    project: ProjectConfig = Field(default_factory=ProjectConfig)
+    model: ModelConfig = Field(default_factory=ModelConfig)
+    memory_store: MemoryStoreConfig = Field(default_factory=MemoryStoreConfig)
+    gating: GatingConfig = Field(default_factory=GatingConfig)
+    sleep_worker: SleepWorkerConfig = Field(default_factory=SleepWorkerConfig)
+    eval_gate: EvalGateConfig = Field(default_factory=EvalGateConfig)
+    api: APIConfig = Field(default_factory=APIConfig)
+
+
+def load_config(config_path: str | Path = "configs/default.yaml") -> AppConfig:
+    """Load YAML configuration into a validated AppConfig instance."""
+    path = Path(config_path)
+    if not path.exists():
+        return AppConfig()
+    with path.open("r", encoding="utf-8") as f:
+        raw: dict[str, Any] = _expand_env(yaml.safe_load(f) or {})
+    return AppConfig.model_validate(raw)

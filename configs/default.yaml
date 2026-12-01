@@ -1,0 +1,65 @@
+# Wake-Sleep Memory Agent Default Configuration
+
+project:
+  name: "wake-sleep-memory-agent"
+  seed: 42
+  output_dir: "outputs"
+  data_dir: "data"
+  third_party_mab_dir: "third_party/MemoryAgentBench"
+
+model:
+  backend: "mock" # mock | hf | vllm | openai
+  base_model_name_or_path: "Qwen/Qwen2.5-3B-Instruct"
+  api_base_url: "http://localhost:8000/v1"
+  api_key_env: "OPENAI_API_KEY"
+  load_in_4bit: true
+  max_new_tokens: 64
+  temperature: 0.0
+  context_window_limit: 8192
+
+memory_store:
+  sqlite_path: "data/memory_state.db"
+  qdrant_mode: "memory" # memory | local | remote
+  qdrant_path: "data/qdrant_storage"
+  qdrant_url: "http://localhost:6333"
+  collection_name: "episodic_memories"
+  embedding_backend: "hash" # hash | sentence_transformers
+  embedding_model: "BAAI/bge-small-en-v1.5"
+  embedding_dim: 384
+  top_k: 5
+
+gating:
+  filter_consolidated: true
+  consolidated_score_penalty: 0.15
+  uncertainty_fallback_threshold: 0.65
+  max_context_tokens: 2048
+
+sleep_worker:
+  synthesizer_views_per_memory: 3
+  replay_ratio: 3.0 # 1:3 -> 3 anchor samples per 1 new episodic sample (0.0 for no-replay ablation)
+  anchor_dataset_name: "gsm8k_mmlu_anchor"
+  lora:
+    r: 16
+    lora_alpha: 32
+    lora_dropout: 0.05
+    target_modules: ["q_proj", "k_proj", "v_proj", "o_proj"]
+    learning_rate: 2.0e-4
+    num_train_epochs: 3
+    per_device_train_batch_size: 4
+    gradient_accumulation_steps: 4
+    output_dir: "outputs/lora_adapters"
+
+eval_gate:
+  mab_default_split: "Conflict_Resolution"
+  mab_default_sub_dataset: "factconsolidation_sh_6k"
+  mab_ttl_split: "Test_Time_Learning"
+  mab_ttl_sub_dataset: "icl_banking77_5900shot_balance"
+  max_test_queries: 100
+  min_internalization_gain: 0.05 # New knowledge no-context accuracy gain > 5%
+  max_general_regression_drop: 0.015 # General benchmark drop < 1.5%
+  regression_subset_size: 50
+
+api:
+  host: "0.0.0.0"
+  port: 8080
+  auto_sleep_active_threshold: 20

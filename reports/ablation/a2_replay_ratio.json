@@ -1,0 +1,101 @@
+{
+  "experiment": "A2_replay_ratio",
+  "git_commit": "unknown",
+  "seeds": [
+    42,
+    1337,
+    2026
+  ],
+  "cycles": 5,
+  "simulated": false,
+  "model": "F:/WakeSleep/models/Qwen2.5-0.5B-Instruct",
+  "precision": "bf16",
+  "regression_source": "evals/regression_v1.jsonl",
+  "regression_eval_items": 40,
+  "results": {
+    "0:1": {
+      "replay_ratio": 0.0,
+      "baseline_general_acc_pct": 12.5,
+      "final_general_acc_pct": {
+        "mean": 18.33,
+        "std": 1.44
+      },
+      "general_forgetting_drop_pct": {
+        "mean": -5.83,
+        "std": 1.44
+      },
+      "held_out_internalization_pct": {
+        "mean": 0.0,
+        "std": 0.0
+      },
+      "per_seed_drops": [
+        -7.5,
+        -5.0,
+        -5.0
+      ]
+    },
+    "1:1": {
+      "replay_ratio": 1.0,
+      "baseline_general_acc_pct": 12.5,
+      "final_general_acc_pct": {
+        "mean": 24.17,
+        "std": 1.44
+      },
+      "general_forgetting_drop_pct": {
+        "mean": -11.67,
+        "std": 1.44
+      },
+      "held_out_internalization_pct": {
+        "mean": 5.56,
+        "std": 5.56
+      },
+      "per_seed_drops": [
+        -12.5,
+        -12.5,
+        -10.0
+      ]
+    },
+    "1:3": {
+      "replay_ratio": 3.0,
+      "baseline_general_acc_pct": 12.5,
+      "final_general_acc_pct": {
+        "mean": 24.17,
+        "std": 1.44
+      },
+      "general_forgetting_drop_pct": {
+        "mean": -11.67,
+        "std": 1.44
+      },
+      "held_out_internalization_pct": {
+        "mean": 9.26,
+        "std": 6.41
+      },
+      "per_seed_drops": [
+        -12.5,
+        -10.0,
+        -12.5
+      ]
+    },
+    "1:5": {
+      "replay_ratio": 5.0,
+      "baseline_general_acc_pct": 12.5,
+      "final_general_acc_pct": {
+        "mean": 20.83,
+        "std": 1.44
+      },
+      "general_forgetting_drop_pct": {
+        "mean": -8.33,
+        "std": 1.44
+      },
+      "held_out_internalization_pct": {
+        "mean": 20.37,
+        "std": 11.56
+      },
+      "per_seed_drops": [
+        -7.5,
+        -10.0,
+        -7.5
+      ]
+    }
+  }
+}

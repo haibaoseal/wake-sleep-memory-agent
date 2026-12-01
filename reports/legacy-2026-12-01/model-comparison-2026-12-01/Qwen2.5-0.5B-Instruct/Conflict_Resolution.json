@@ -1,0 +1,605 @@
+{
+  "model": "F:/WakeSleep/models/Qwen2.5-0.5B-Instruct",
+  "backend": "hf",
+  "episode": 4,
+  "source": "factconsolidation_sh_6k",
+  "parquet_sha256": "24d5c3f09ce0ce15625cb9f8a98f44f0d864ca6c94d7b4ad04eb697ca3a5ff45",
+  "query_ids": [
+    "factconsolidation_sh_6k_no0",
+    "factconsolidation_sh_6k_no1",
+    "factconsolidation_sh_6k_no2",
+    "factconsolidation_sh_6k_no3",
+    "factconsolidation_sh_6k_no4",
+    "factconsolidation_sh_6k_no5",
+    "factconsolidation_sh_6k_no6",
+    "factconsolidation_sh_6k_no7"
+  ],
+  "context_tokens": 6888,
+  "model_window": 32768,
+  "long_context_executed": true,
+  "wake_phase": "retrieval only",
+  "results": [
+    {
+      "agent_name": "Long-Context Baseline",
+      "dataset": "Conflict_Resolution",
+      "sub_dataset": "factconsolidation_sh_6k",
+      "primary_metric_name": "substring_exact_match",
+      "primary_metric_score": 37.5,
+      "averaged_metrics": {
+        "exact_match": 12.5,
+        "f1": 22.222222222222225,
+        "substring_exact_match": 37.5,
+        "rougeL_f1": 23.484848484848484,
+        "rougeL_recall": 37.5,
+        "rougeLsum_f1": 23.484848484848484,
+        "rougeLsum_recall": 37.5,
+        "input_len": 6155.125,
+        "output_len": 6.375,
+        "memory_construction_time": 1.4999895938672125e-06,
+        "query_time_len": 0.3462630124995485
+      },
+      "avg_prompt_tokens": 6155.125,
+      "avg_ttft_ms": 218.7643249994835,
+      "num_queries": 8,
+      "total_elapsed_sec": 2.7736163000008673,
+      "results": [
+        {
+          "output": "Goaltender is associated with the sport of ice hockey.",
+          "input_len": 6155,
+          "output_len": 12,
+          "memory_construction_time": 1.4999895938672125e-06,
+          "query_time_len": 0.7102536999991571,
+          "parsed_output": "Goaltender is associated with the sport of ice hockey.",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "pesäpallo"
+          ],
+          "query": "Which sport is goaltender associated with?",
+          "query_id": 0,
+          "qa_pair_id": "factconsolidation_sh_6k_no0"
+        },
+        {
+          "output": "Nobuhiro Watsuki is famous for The Fairly OddParents.",
+          "input_len": 6157,
+          "output_len": 15,
+          "memory_construction_time": 1.4999895938672125e-06,
+          "query_time_len": 0.47133599999870057,
+          "parsed_output": "Nobuhiro Watsuki is famous for The Fairly OddParents.",
+          "exact_match": false,
+          "f1": 0.4444444444444445,
+          "substring_exact_match": true,
+          "rougeL_f1": 0.5454545454545454,
+          "rougeL_recall": 1.0,
+          "rougeLsum_f1": 0.5454545454545454,
+          "rougeLsum_recall": 1.0,
+          "answer": [
+            "The Fairly OddParents"
+          ],
+          "query": "What is Nobuhiro Watsuki famous for?",
+          "query_id": 1,
+          "qa_pair_id": "factconsolidation_sh_6k_no1"
+        },
+        {
+          "output": "Australia",
+          "input_len": 6154,
+          "output_len": 1,
+          "memory_construction_time": 1.4999895938672125e-06,
+          "query_time_len": 0.20332280000002356,
+          "parsed_output": "Australia",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "India"
+          ],
+          "query": "Which country was rugby union created in?",
+          "query_id": 2,
+          "qa_pair_id": "factconsolidation_sh_6k_no2"
+        },
+        {
+          "output": "Ferdowsi is famous for Shahnameh.",
+          "input_len": 6154,
+          "output_len": 11,
+          "memory_construction_time": 1.4999895938672125e-06,
+          "query_time_len": 0.41455259999929694,
+          "parsed_output": "Ferdowsi is famous for Shahnameh.",
+          "exact_match": false,
+          "f1": 0.33333333333333337,
+          "substring_exact_match": true,
+          "rougeL_f1": 0.33333333333333337,
+          "rougeL_recall": 1.0,
+          "rougeLsum_f1": 0.33333333333333337,
+          "rougeLsum_recall": 1.0,
+          "answer": [
+            "Shahnameh"
+          ],
+          "query": "What is Ferdowsi famous for?",
+          "query_id": 3,
+          "qa_pair_id": "factconsolidation_sh_6k_no3"
+        },
+        {
+          "output": "University of California, Berkeley",
+          "input_len": 6155,
+          "output_len": 5,
+          "memory_construction_time": 1.4999895938672125e-06,
+          "query_time_len": 0.28248429999803193,
+          "parsed_output": "University of California, Berkeley",
+          "exact_match": true,
+          "f1": 1.0,
+          "substring_exact_match": true,
+          "rougeL_f1": 1.0,
+          "rougeL_recall": 1.0,
+          "rougeLsum_f1": 1.0,
+          "rougeLsum_recall": 1.0,
+          "answer": [
+            "University of California, Berkeley"
+          ],
+          "query": "Which university was Joan Didion educated at?",
+          "query_id": 4,
+          "qa_pair_id": "factconsolidation_sh_6k_no4"
+        },
+        {
+          "output": "Nina Meyer",
+          "input_len": 6157,
+          "output_len": 3,
+          "memory_construction_time": 1.4999895938672125e-06,
+          "query_time_len": 0.2415035000012722,
+          "parsed_output": "Nina Meyer",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "Thomas Kyd"
+          ],
+          "query": "Who is the author of The Marriage of Figaro?",
+          "query_id": 5,
+          "qa_pair_id": "factconsolidation_sh_6k_no5"
+        },
+        {
+          "output": "Tennis",
+          "input_len": 6156,
+          "output_len": 2,
+          "memory_construction_time": 1.4999895938672125e-06,
+          "query_time_len": 0.22639329999947222,
+          "parsed_output": "Tennis",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "basketball"
+          ],
+          "query": "Which sport is Tunisia national football team associated with?",
+          "query_id": 6,
+          "qa_pair_id": "factconsolidation_sh_6k_no6"
+        },
+        {
+          "output": "american football",
+          "input_len": 6153,
+          "output_len": 2,
+          "memory_construction_time": 1.4999895938672125e-06,
+          "query_time_len": 0.22025790000043344,
+          "parsed_output": "american football",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "Muay Thai"
+          ],
+          "query": "Which sport is quarterback associated with?",
+          "query_id": 7,
+          "qa_pair_id": "factconsolidation_sh_6k_no7"
+        }
+      ]
+    },
+    {
+      "agent_name": "Pure RAG Baseline",
+      "dataset": "Conflict_Resolution",
+      "sub_dataset": "factconsolidation_sh_6k",
+      "primary_metric_name": "substring_exact_match",
+      "primary_metric_score": 25.0,
+      "averaged_metrics": {
+        "exact_match": 25.0,
+        "f1": 25.0,
+        "substring_exact_match": 25.0,
+        "rougeL_f1": 25.0,
+        "rougeL_recall": 25.0,
+        "rougeLsum_f1": 25.0,
+        "rougeLsum_recall": 25.0,
+        "input_len": 206.875,
+        "output_len": 6.75,
+        "memory_construction_time": 0.015652500005671754,
+        "query_time_len": 0.16039767500024027
+      },
+      "avg_prompt_tokens": 206.875,
+      "avg_ttft_ms": 21.809087499150337,
+      "num_queries": 8,
+      "total_elapsed_sec": 1.3023236000008183,
+      "results": [
+        {
+          "output": "Goaltender is associated with the sport of ice hockey.",
+          "input_len": 205,
+          "output_len": 12,
+          "memory_construction_time": 0.015652500005671754,
+          "query_time_len": 0.2726704000015161,
+          "parsed_output": "Goaltender is associated with the sport of ice hockey.",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "pesäpallo"
+          ],
+          "query": "Which sport is goaltender associated with?",
+          "query_id": 0,
+          "qa_pair_id": "factconsolidation_sh_6k_no0"
+        },
+        {
+          "output": "Rurouni Kenshin",
+          "input_len": 214,
+          "output_len": 6,
+          "memory_construction_time": 0.015652500005671754,
+          "query_time_len": 0.1374337999986892,
+          "parsed_output": "Rurouni Kenshin",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "The Fairly OddParents"
+          ],
+          "query": "What is Nobuhiro Watsuki famous for?",
+          "query_id": 1,
+          "qa_pair_id": "factconsolidation_sh_6k_no1"
+        },
+        {
+          "output": "England",
+          "input_len": 200,
+          "output_len": 1,
+          "memory_construction_time": 0.015652500005671754,
+          "query_time_len": 0.039953899999090936,
+          "parsed_output": "England",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "India"
+          ],
+          "query": "Which country was rugby union created in?",
+          "query_id": 2,
+          "qa_pair_id": "factconsolidation_sh_6k_no2"
+        },
+        {
+          "output": "Shahnameh",
+          "input_len": 204,
+          "output_len": 4,
+          "memory_construction_time": 0.015652500005671754,
+          "query_time_len": 0.09632150000106776,
+          "parsed_output": "Shahnameh",
+          "exact_match": true,
+          "f1": 1.0,
+          "substring_exact_match": true,
+          "rougeL_f1": 1.0,
+          "rougeL_recall": 1.0,
+          "rougeLsum_f1": 1.0,
+          "rougeLsum_recall": 1.0,
+          "answer": [
+            "Shahnameh"
+          ],
+          "query": "What is Ferdowsi famous for?",
+          "query_id": 3,
+          "qa_pair_id": "factconsolidation_sh_6k_no3"
+        },
+        {
+          "output": "University of California, Berkeley",
+          "input_len": 209,
+          "output_len": 5,
+          "memory_construction_time": 0.015652500005671754,
+          "query_time_len": 0.11495540000032634,
+          "parsed_output": "University of California, Berkeley",
+          "exact_match": true,
+          "f1": 1.0,
+          "substring_exact_match": true,
+          "rougeL_f1": 1.0,
+          "rougeL_recall": 1.0,
+          "rougeLsum_f1": 1.0,
+          "rougeLsum_recall": 1.0,
+          "answer": [
+            "University of California, Berkeley"
+          ],
+          "query": "Which university was Joan Didion educated at?",
+          "query_id": 4,
+          "qa_pair_id": "factconsolidation_sh_6k_no4"
+        },
+        {
+          "output": "Pierre Beaumarchais",
+          "input_len": 214,
+          "output_len": 5,
+          "memory_construction_time": 0.015652500005671754,
+          "query_time_len": 0.13488219999999274,
+          "parsed_output": "Pierre Beaumarchais",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "Thomas Kyd"
+          ],
+          "query": "Who is the author of The Marriage of Figaro?",
+          "query_id": 5,
+          "qa_pair_id": "factconsolidation_sh_6k_no5"
+        },
+        {
+          "output": "Tunisia national football team is associated with the sport of association football.",
+          "input_len": 210,
+          "output_len": 14,
+          "memory_construction_time": 0.015652500005671754,
+          "query_time_len": 0.32655850000082864,
+          "parsed_output": "Tunisia national football team is associated with the sport of association football.",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "basketball"
+          ],
+          "query": "Which sport is Tunisia national football team associated with?",
+          "query_id": 6,
+          "qa_pair_id": "factconsolidation_sh_6k_no6"
+        },
+        {
+          "output": "QB is associated with American football.",
+          "input_len": 199,
+          "output_len": 7,
+          "memory_construction_time": 0.015652500005671754,
+          "query_time_len": 0.16040570000041043,
+          "parsed_output": "QB is associated with American football.",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "Muay Thai"
+          ],
+          "query": "Which sport is quarterback associated with?",
+          "query_id": 7,
+          "qa_pair_id": "factconsolidation_sh_6k_no7"
+        }
+      ]
+    },
+    {
+      "agent_name": "Wake-Sleep Memory Agent",
+      "dataset": "Conflict_Resolution",
+      "sub_dataset": "factconsolidation_sh_6k",
+      "primary_metric_name": "substring_exact_match",
+      "primary_metric_score": 87.5,
+      "averaged_metrics": {
+        "exact_match": 75.0,
+        "f1": 77.27272727272727,
+        "substring_exact_match": 87.5,
+        "rougeL_f1": 77.08333333333334,
+        "rougeL_recall": 87.5,
+        "rougeLsum_f1": 77.08333333333334,
+        "rougeLsum_recall": 87.5,
+        "input_len": 220.5,
+        "output_len": 4.5,
+        "memory_construction_time": 0.1170087000100466,
+        "query_time_len": 0.1201517250001416
+      },
+      "avg_prompt_tokens": 220.5,
+      "avg_ttft_ms": 21.51497499926336,
+      "num_queries": 8,
+      "total_elapsed_sec": 1.0813445000021602,
+      "results": [
+        {
+          "output": "Field Hockey",
+          "input_len": 221,
+          "output_len": 2,
+          "memory_construction_time": 0.1170087000100466,
+          "query_time_len": 0.06691779999891878,
+          "parsed_output": "Field Hockey",
+          "exact_match": false,
+          "f1": 0,
+          "substring_exact_match": false,
+          "rougeL_f1": 0.0,
+          "rougeL_recall": 0.0,
+          "rougeLsum_f1": 0.0,
+          "rougeLsum_recall": 0.0,
+          "answer": [
+            "pesäpallo"
+          ],
+          "query": "Which sport is goaltender associated with?",
+          "query_id": 0,
+          "qa_pair_id": "factconsolidation_sh_6k_no0"
+        },
+        {
+          "output": "The Fairly OddParents",
+          "input_len": 222,
+          "output_len": 5,
+          "memory_construction_time": 0.1170087000100466,
+          "query_time_len": 0.12858650000271155,
+          "parsed_output": "The Fairly OddParents",
+          "exact_match": true,
+          "f1": 1.0,
+          "substring_exact_match": true,
+          "rougeL_f1": 1.0,
+          "rougeL_recall": 1.0,
+          "rougeLsum_f1": 1.0,
+          "rougeLsum_recall": 1.0,
+          "answer": [
+            "The Fairly OddParents"
+          ],
+          "query": "What is Nobuhiro Watsuki famous for?",
+          "query_id": 1,
+          "qa_pair_id": "factconsolidation_sh_6k_no1"
+        },
+        {
+          "output": "India",
+          "input_len": 214,
+          "output_len": 1,
+          "memory_construction_time": 0.1170087000100466,
+          "query_time_len": 0.04680189999999129,
+          "parsed_output": "India",
+          "exact_match": true,
+          "f1": 1.0,
+          "substring_exact_match": true,
+          "rougeL_f1": 1.0,
+          "rougeL_recall": 1.0,
+          "rougeLsum_f1": 1.0,
+          "rougeLsum_recall": 1.0,
+          "answer": [
+            "India"
+          ],
+          "query": "Which country was rugby union created in?",
+          "query_id": 2,
+          "qa_pair_id": "factconsolidation_sh_6k_no2"
+        },
+        {
+          "output": "Shahnameh",
+          "input_len": 214,
+          "output_len": 4,
+          "memory_construction_time": 0.1170087000100466,
+          "query_time_len": 0.1017162999996799,
+          "parsed_output": "Shahnameh",
+          "exact_match": true,
+          "f1": 1.0,
+          "substring_exact_match": true,
+          "rougeL_f1": 1.0,
+          "rougeL_recall": 1.0,
+          "rougeLsum_f1": 1.0,
+          "rougeLsum_recall": 1.0,
+          "answer": [
+            "Shahnameh"
+          ],
+          "query": "What is Ferdowsi famous for?",
+          "query_id": 3,
+          "qa_pair_id": "factconsolidation_sh_6k_no3"
+        },
+        {
+          "output": "University of California, Berkeley",
+          "input_len": 226,
+          "output_len": 5,
+          "memory_construction_time": 0.1170087000100466,
+          "query_time_len": 0.12592669999867212,
+          "parsed_output": "University of California, Berkeley",
+          "exact_match": true,
+          "f1": 1.0,
+          "substring_exact_match": true,
+          "rougeL_f1": 1.0,
+          "rougeL_recall": 1.0,
+          "rougeLsum_f1": 1.0,
+          "rougeLsum_recall": 1.0,
+          "answer": [
+            "University of California, Berkeley"
+          ],
+          "query": "Which university was Joan Didion educated at?",
+          "query_id": 4,
+          "qa_pair_id": "factconsolidation_sh_6k_no4"
+        },
+        {
+          "output": "Thomas Kyd",
+          "input_len": 229,
+          "output_len": 3,
+          "memory_construction_time": 0.1170087000100466,
+          "query_time_len": 0.08242109999991953,
+          "parsed_output": "Thomas Kyd",
+          "exact_match": true,
+          "f1": 1.0,
+          "substring_exact_match": true,
+          "rougeL_f1": 1.0,
+          "rougeL_recall": 1.0,
+          "rougeLsum_f1": 1.0,
+          "rougeLsum_recall": 1.0,
+          "answer": [
+            "Thomas Kyd"
+          ],
+          "query": "Who is the author of The Marriage of Figaro?",
+          "query_id": 5,
+          "qa_pair_id": "factconsolidation_sh_6k_no5"
+        },
+        {
+          "output": "Tunisia national football team is associated with the sport of basketball.",
+          "input_len": 221,
+          "output_len": 13,
+          "memory_construction_time": 0.1170087000100466,
+          "query_time_len": 0.31916849999834085,
+          "parsed_output": "Tunisia national football team is associated with the sport of basketball.",
+          "exact_match": false,
+          "f1": 0.18181818181818182,
+          "substring_exact_match": true,
+          "rougeL_f1": 0.16666666666666669,
+          "rougeL_recall": 1.0,
+          "rougeLsum_f1": 0.16666666666666669,
+          "rougeLsum_recall": 1.0,
+          "answer": [
+            "basketball"
+          ],
+          "query": "Which sport is Tunisia national football team associated with?",
+          "query_id": 6,
+          "qa_pair_id": "factconsolidation_sh_6k_no6"
+        },
+        {
+          "output": "Muay Thai",
+          "input_len": 217,
+          "output_len": 3,
+          "memory_construction_time": 0.1170087000100466,
+          "query_time_len": 0.08967500000289874,
+          "parsed_output": "Muay Thai",
+          "exact_match": true,
+          "f1": 1.0,
+          "substring_exact_match": true,
+          "rougeL_f1": 1.0,
+          "rougeL_recall": 1.0,
+          "rougeLsum_f1": 1.0,
+          "rougeLsum_recall": 1.0,
+          "answer": [
+            "Muay Thai"
+          ],
+          "query": "Which sport is quarterback associated with?",
+          "query_id": 7,
+          "qa_pair_id": "factconsolidation_sh_6k_no7"
+        }
+      ]
+    }
+  ]
+}
