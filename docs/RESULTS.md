@@ -66,18 +66,18 @@ Source: `reports/ablation/a5_embedding.json` · Dataset: `evals/free_text_confli
 Source: `reports/ablation/a6_gate_effectiveness.json` · Candidates: `9` (Accepted: `0`, Rejected: `9`)
 
 - **Accepted candidates** mean held-out internalization gain: `0.00 ± 0.00%`
-- **Rejected candidates** mean held-out internalization gain: `77.78 ± 22.22%`
+- **Rejected candidates** mean held-out internalization gain: `70.37 ± 26.64%`
 
 | Seed | Candidate | Promoted | Held-Out Gain (%) | General Drop (%) | Drop Upper 95% (%) | McNemar p |
 |---:|---|---:|---:|---:|---:|---:|
-| 42 | `replay_1to3_8ep_lr2e4` | `False` | +88.89 | 18.20 | 21.40 | 0.0000 |
+| 42 | `replay_1to3_8ep_lr2e4` | `False` | +55.56 | 9.20 | 12.40 | 0.0000 |
 | 42 | `no_replay_8ep_lr2e4` | `False` | +55.56 | 2.20 | 5.00 | 0.2284 |
 | 42 | `degrading_no_replay_8ep_lr3e3` | `False` | +100.00 | 27.60 | 32.00 | 0.0000 |
-| 1337 | `replay_1to3_8ep_lr2e4` | `False` | +88.89 | 16.80 | 20.20 | 0.0000 |
-| 1337 | `no_replay_8ep_lr2e4` | `False` | +44.44 | 4.60 | 7.60 | 0.0165 |
-| 1337 | `degrading_no_replay_8ep_lr3e3` | `False` | +100.00 | 26.60 | 31.20 | 0.0000 |
-| 2026 | `replay_1to3_8ep_lr2e4` | `False` | +66.67 | 16.40 | 19.80 | 0.0000 |
-| 2026 | `no_replay_8ep_lr2e4` | `False` | +55.56 | 1.20 | 4.00 | 0.5560 |
+| 1337 | `replay_1to3_8ep_lr2e4` | `False` | +66.67 | 6.40 | 9.20 | 0.0006 |
+| 1337 | `no_replay_8ep_lr2e4` | `False` | +22.22 | 4.60 | 7.60 | 0.0117 |
+| 1337 | `degrading_no_replay_8ep_lr3e3` | `False` | +100.00 | 23.00 | 27.40 | 0.0000 |
+| 2026 | `replay_1to3_8ep_lr2e4` | `False` | +77.78 | 8.40 | 12.00 | 0.0002 |
+| 2026 | `no_replay_8ep_lr2e4` | `False` | +55.56 | 2.80 | 5.40 | 0.0814 |
 | 2026 | `degrading_no_replay_8ep_lr3e3` | `False` | +100.00 | 28.80 | 33.20 | 0.0000 |
 
 ## 7. Training Precision Verification — Real 4-bit NF4 QLoRA vs BF16
