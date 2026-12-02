@@ -26,6 +26,13 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
 
+      - name: Fetch MemoryAgentBench reference evaluator
+        run: |
+          if [ ! -f third_party/MemoryAgentBench/utils/eval_other_utils.py ]; then
+            rm -rf third_party/MemoryAgentBench
+            git clone --depth 1 https://github.com/HUST-AI-HYZ/MemoryAgentBench.git third_party/MemoryAgentBench
+          fi
+
       - name: Install dependencies
         run: python -m pip install -e ".[dev,service]" -c constraints.txt
 
@@ -50,7 +57,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-          cache: pip
 
       - name: Verify committed reports match docs & configs
         run: python scripts/verify_report_consistency.py
