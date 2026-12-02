@@ -50,6 +50,11 @@ class PromotionDecision(BaseModel):
     post_general_acc: float
     general_regression_drop: float
     regression_n: int = 0
+    regression_eval_items: int = 0
+    regression_dataset: str = ""
+    regression_dataset_sha256: str = ""
+    min_internalization_gain_threshold: float = 0.05
+    max_general_regression_drop_threshold: float = 0.015
     regression_drop_upper_95: float = 0.0
     regression_mcnemar_p: float = 1.0
     promoted_memory_ids: list[str] = Field(default_factory=list)
@@ -200,8 +205,15 @@ class ShadowPromoter:
             if not promoted_flag and hasattr(shadow_backend, "cleanup"):
                 shadow_backend.cleanup()
 
+        ds_path = getattr(self.regression_evaluator, "dataset_path", "builtin")
+        ds_sha = getattr(self.regression_evaluator, "dataset_sha256", "")
+        actual_reg_items = int(post_gen_res.num_samples)
+
         stats_summary = (
             f"mode={self.config.gate_mode}, "
+            f"dataset={ds_path}(sha256={ds_sha[:12]}, n={actual_reg_items}), "
+            f"thresholds=(min_gain>{self.config.min_internalization_gain:.2%}, "
+            f"max_drop<{self.config.max_general_regression_drop:.2%}), "
             f"int_gain={gain:+.2%} (95%CI [{int_boot.ci_95_low:+.2%},{int_boot.ci_95_high:+.2%}], "
             f"lower95={int_boot.one_sided_lower_95:+.2%}, n={int_boot.n}), "
             f"reg_drop={gen_drop:.2%} (upper95={reg_boot.drop_upper_95:.2%}, "
@@ -231,6 +243,11 @@ class ShadowPromoter:
                 post_general_acc=post_gen,
                 general_regression_drop=gen_drop,
                 regression_n=reg_boot.n,
+                regression_eval_items=actual_reg_items,
+                regression_dataset=ds_path,
+                regression_dataset_sha256=ds_sha,
+                min_internalization_gain_threshold=self.config.min_internalization_gain,
+                max_general_regression_drop_threshold=self.config.max_general_regression_drop,
                 regression_drop_upper_95=reg_boot.drop_upper_95,
                 regression_mcnemar_p=reg_boot.mcnemar_p,
                 promoted_memory_ids=promoted_ids,
@@ -268,6 +285,11 @@ class ShadowPromoter:
                 post_general_acc=post_gen,
                 general_regression_drop=gen_drop,
                 regression_n=reg_boot.n,
+                regression_eval_items=actual_reg_items,
+                regression_dataset=ds_path,
+                regression_dataset_sha256=ds_sha,
+                min_internalization_gain_threshold=self.config.min_internalization_gain,
+                max_general_regression_drop_threshold=self.config.max_general_regression_drop,
                 regression_drop_upper_95=reg_boot.drop_upper_95,
                 regression_mcnemar_p=reg_boot.mcnemar_p,
                 promoted_memory_ids=[],

@@ -8,6 +8,7 @@ import logging
 import os
 import time
 import uuid
+from pathlib import Path
 from threading import Lock
 from typing import Any
 
@@ -185,29 +186,193 @@ class WakeSleepService:
         )
         self.consolidator = LoRAConsolidator(config.sleep_worker.lora, config.model)
         self.promoter = ShadowPromoter(
-            config.eval_gate, self.adapter, RegressionEvaluator()
+            config.eval_gate,
+            self.adapter,
+            RegressionEvaluator(benchmark_items=[], dataset_path="uninitialized"),
         )
         self.metrics = MetricsCollector()
         self.job_queue = SleepJobQueue(self.agent.db._conn)
         self.job_queue.recover_stale_jobs()
-        self.registry = AdapterRegistry(self.agent.db._sqlite_path)
+        self.registry = AdapterRegistry(
+            self.agent.db._sqlite_path,
+            conn=self.agent.db._conn,
+            audit=self.agent.db.audit,
+        )
         self.serving_adapter_path: str | None = None
         self.sleep_cycle_counter: int = 0
         self._sleep_lock = Lock()
         self._restore_published_state()
 
+    @staticmethod
+    def _norm_model_id(val: str) -> str:
+        return val.strip().replace("\\", "/").rstrip("/")
+
     def _restore_published_state(self) -> None:
+        active_reg = self.registry.get_active()
         row = self.agent.db.serving_adapter()
-        if row is None:
+
+        if active_reg is not None:
+            version = active_reg.version
+            path = active_reg.adapter_path
+            base = active_reg.base_model
+            cycle = (
+                int(active_reg.gate_report.get("cycle", 0))
+                if isinstance(active_reg.gate_report, dict)
+                else 0
+            )
+        elif row is not None:
+            version = str(row["version"])
+            path = str(row["path"])
+            base = str(row["base"])
+            cycle = int(row["cycle"])
+        else:
             return
-        if row["base"] != self.config.model.base_model_name_or_path:
+
+        if self._norm_model_id(base) != self._norm_model_id(
+            self.config.model.base_model_name_or_path
+        ):
             raise RuntimeError(
-                f"Published adapter {row['version']} belongs to {row['base']}, "
+                f"Published adapter {version} belongs to {base}, "
                 f"not {self.config.model.base_model_name_or_path}"
             )
-        self.agent.hot_swap_lora(row["version"], row["path"])
-        self.agent.current_cycle = int(row["cycle"])
-        self.serving_adapter_path = str(row["path"])
+        self.agent.hot_swap_lora(version, path)
+        self.agent.current_cycle = cycle
+        self.serving_adapter_path = path
+        self.agent.db.set_serving_adapter(cycle=cycle, version=version, path=path, base=base)
+
+    def switch_adapter(
+        self,
+        version: str,
+        action: str = "promote",
+        actor: str = "api",
+        reason: str = "manual_rollback",
+    ) -> dict[str, Any]:
+        """Atomically validate, load, and switch the live serving adapter (promote or rollback)."""
+        with self.agent.state_lock:
+            target = self.registry.get(version)
+            if target is None:
+                raise HTTPException(404, f"Adapter version not found: {version}")
+
+            prev_backend = self.agent.backend
+            prev_version = prev_backend.active_lora_version
+            prev_rec = self.registry.get(prev_version) if prev_version != "base" else None
+
+            if self._norm_model_id(target.base_model) != self._norm_model_id(
+                self.config.model.base_model_name_or_path
+            ):
+                msg = (
+                    f"Adapter {version} base_model '{target.base_model}' does not match "
+                    f"serving base model '{self.config.model.base_model_name_or_path}'"
+                )
+                self.agent.db.audit.append(
+                    event_type="adapter.switch_failed",
+                    entity_id=version,
+                    actor=actor,
+                    payload={"action": action, "preserved_version": prev_version, "error": msg},
+                )
+                raise HTTPException(422, msg)
+
+            if not target.adapter_path or not Path(target.adapter_path).exists():
+                msg = f"Adapter weight path does not exist for {version}: {target.adapter_path}"
+                self.agent.db.audit.append(
+                    event_type="adapter.switch_failed",
+                    entity_id=version,
+                    actor=actor,
+                    payload={"action": action, "preserved_version": prev_version, "error": msg},
+                )
+                raise HTTPException(422, msg)
+
+            candidate_backend = prev_backend.for_evaluation()
+            loaded_ok = False
+            try:
+                candidate_backend.hot_swap_lora(
+                    version=target.version,
+                    adapter_path=target.adapter_path,
+                )
+                loaded_ok = True
+            except Exception as exc:
+                msg = f"Failed to load adapter {version} from {target.adapter_path}: {exc}"
+                self.agent.db.audit.append(
+                    event_type="adapter.switch_failed",
+                    entity_id=version,
+                    actor=actor,
+                    payload={"action": action, "preserved_version": prev_version, "error": msg},
+                )
+                raise HTTPException(422, msg) from exc
+            finally:
+                if not loaded_ok and hasattr(candidate_backend, "cleanup"):
+                    candidate_backend.cleanup()
+
+            target_cycle = (
+                int(target.gate_report.get("cycle", 0))
+                if isinstance(target.gate_report, dict)
+                else 0
+            )
+            if action == "rollback":
+                rec = self.registry.rollback(version, actor=actor, reason=reason)
+            else:
+                rec = self.registry.promote(version, actor=actor)
+
+            self.agent.db.set_serving_adapter(
+                cycle=target_cycle,
+                version=target.version,
+                path=target.adapter_path,
+                base=target.base_model,
+            )
+
+            reactivated_ids: list[str] = []
+            if action == "rollback" and prev_version != version:
+                rolled_back_mids: list[str] = []
+                if prev_rec is not None and isinstance(prev_rec.gate_report, dict):
+                    raw_mids = prev_rec.gate_report.get("promoted_memory_ids", [])
+                    if isinstance(raw_mids, list):
+                        rolled_back_mids.extend(str(m) for m in raw_mids)
+                if rolled_back_mids:
+                    reactivated_ids.extend(
+                        self.agent.db.reactivate_consolidated_memories(
+                            memory_ids=rolled_back_mids,
+                            reason=f"adapter_rollback:{prev_version}->{version}",
+                            cycle=target_cycle,
+                        )
+                    )
+                if target_cycle >= 0:
+                    extra = self.agent.db.reactivate_consolidated_memories(
+                        min_cycle_exclusive=target_cycle,
+                        reason=f"adapter_rollback:{prev_version}->{version}",
+                        cycle=target_cycle,
+                    )
+                    for mid in extra:
+                        if mid not in reactivated_ids:
+                            reactivated_ids.append(mid)
+                if reactivated_ids:
+                    self.agent.db.audit.append(
+                        event_type="memory.reactivated_on_rollback",
+                        entity_id=version,
+                        actor=actor,
+                        payload={
+                            "from_version": prev_version,
+                            "to_version": version,
+                            "reactivated_memory_ids": reactivated_ids,
+                        },
+                    )
+
+            self.agent.backend = candidate_backend
+            self.serving_adapter_path = target.adapter_path
+            self.agent.current_cycle = target_cycle
+
+            # Free previous independent backend copy if it does not share base weights
+            if (
+                prev_backend is not candidate_backend
+                and getattr(prev_backend, "_shared_holder", None) is None
+                and hasattr(prev_backend, "cleanup")
+            ):
+                prev_backend.cleanup()
+
+            return {
+                **rec.model_dump(),
+                "loaded_adapter": self.agent.backend.get_loaded_adapter_info(),
+                "reactivated_memory_ids": reactivated_ids,
+            }
 
     def ingest(self, req: IngestRequest) -> IngestResponse:
         with self.agent.state_lock:
@@ -239,7 +404,88 @@ class WakeSleepService:
             auto_sleep_recommended=counts["active"] >= self.config.api.auto_sleep_active_threshold,
         )
 
+    def sync_serving_adapter_from_db(self) -> dict[str, Any]:
+        """Detect out-of-band CLI registry/serving_adapter updates and hot-reload live backend."""
+        with self.agent.state_lock:
+            row = self.agent.db.serving_adapter()
+            if row is None:
+                return {
+                    "reloaded": False,
+                    "active_lora_version": self.agent.backend.active_lora_version,
+                }
+            persisted_ver = str(row["version"])
+            persisted_path = str(row["path"])
+            persisted_base = str(row["base"])
+            persisted_cycle = int(row["cycle"])
+            if persisted_ver == self.agent.backend.active_lora_version:
+                return {"reloaded": False, "active_lora_version": persisted_ver}
+
+            prev_backend = self.agent.backend
+            prev_version = prev_backend.active_lora_version
+            if self._norm_model_id(persisted_base) != self._norm_model_id(
+                self.config.model.base_model_name_or_path
+            ) or not Path(persisted_path).exists():
+                self.agent.db.audit.append(
+                    event_type="adapter.reload_failed",
+                    entity_id=persisted_ver,
+                    actor="db_sync",
+                    payload={
+                        "preserved_version": prev_version,
+                        "persisted_path": persisted_path,
+                        "persisted_base": persisted_base,
+                    },
+                )
+                return {
+                    "reloaded": False,
+                    "active_lora_version": prev_version,
+                    "error": "Persisted serving_adapter invalid or missing; kept current version",
+                }
+
+            candidate_backend = prev_backend.for_evaluation()
+            loaded_ok = False
+            try:
+                candidate_backend.hot_swap_lora(version=persisted_ver, adapter_path=persisted_path)
+                loaded_ok = True
+            except Exception as exc:
+                self.agent.db.audit.append(
+                    event_type="adapter.reload_failed",
+                    entity_id=persisted_ver,
+                    actor="db_sync",
+                    payload={"preserved_version": prev_version, "error": str(exc)},
+                )
+                return {
+                    "reloaded": False,
+                    "active_lora_version": prev_version,
+                    "error": str(exc),
+                }
+            finally:
+                if not loaded_ok and hasattr(candidate_backend, "cleanup"):
+                    candidate_backend.cleanup()
+
+            self.agent.backend = candidate_backend
+            self.serving_adapter_path = persisted_path
+            self.agent.current_cycle = persisted_cycle
+            if (
+                prev_backend is not candidate_backend
+                and getattr(prev_backend, "_shared_holder", None) is None
+                and hasattr(prev_backend, "cleanup")
+            ):
+                prev_backend.cleanup()
+            self.agent.db.audit.append(
+                event_type="adapter.reloaded_from_db",
+                entity_id=persisted_ver,
+                actor="db_sync",
+                payload={"from_version": prev_version, "to_version": persisted_ver},
+            )
+            return {
+                "reloaded": True,
+                "from_version": prev_version,
+                "active_lora_version": persisted_ver,
+                "loaded_adapter": self.agent.backend.get_loaded_adapter_info(),
+            }
+
     def query(self, req: QueryRequest) -> QueryResponse:
+        self.sync_serving_adapter_from_db()
         tmpl = self.adapter.get_prompt_template(req.sub_dataset, "query", "rag")
         resp = self.agent.query(req.question, tmpl)
         self.metrics.observe_query(resp.retrieved_count, resp.ttft_ms)
@@ -268,6 +514,21 @@ class WakeSleepService:
         if not active_mems:
             raise HTTPException(409, "No active memories to consolidate")
 
+        try:
+            reg_eval = RegressionEvaluator.from_config(self.config.eval_gate)
+        except (FileNotFoundError, ValueError) as exc:
+            self.agent.db.audit.append(
+                event_type="sleep.regression_config_error",
+                entity_id=self.config.eval_gate.regression_eval_path,
+                payload={
+                    "error": str(exc),
+                    "preserved_version": self.agent.backend.active_lora_version,
+                },
+            )
+            raise HTTPException(
+                422, f"Invalid regression evaluation configuration: {exc}"
+            ) from exc
+
         ratio = (
             req.replay_ratio
             if req.replay_ratio is not None
@@ -281,6 +542,7 @@ class WakeSleepService:
         cycle = self.agent.db.reserve_cycle()
         self.sleep_cycle_counter = cycle
         try:
+            self.promoter.regression_evaluator = reg_eval
             sft_examples = self.synthesizer.synthesize_batch(active_mems)
             mixer = ReplayMixer(replay_ratio=ratio, seed=self.config.project.seed)
             mixed = mixer.mix(sft_examples, cycle=cycle)
@@ -318,8 +580,13 @@ class WakeSleepService:
             )
             if decision.promoted:
                 self.registry.promote(train_result.version, actor="shadow_promoter")
-                if self.config.model.backend != "mock":
-                    self.serving_adapter_path = train_result.adapter_path
+                self.agent.db.set_serving_adapter(
+                    cycle=cycle,
+                    version=train_result.version,
+                    path=train_result.adapter_path,
+                    base=self.config.model.base_model_name_or_path,
+                )
+                self.serving_adapter_path = train_result.adapter_path
 
             resp = SleepTriggerResponse(
                 job_id=job.job_id,
@@ -376,6 +643,7 @@ class WakeSleepService:
             "ok": self.agent.backend is not None,
             "type": self.config.model.backend,
             "active_lora_version": self.agent.backend.active_lora_version,
+            "loaded_adapter": self.agent.backend.get_loaded_adapter_info(),
         }
         return ok, checks
 
@@ -527,21 +795,19 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     def list_adapters() -> list[dict[str, Any]]:
         return [a.model_dump() for a in service.registry.list_adapters()]
 
+    @app.post("/v1/adapters/reload", dependencies=[Depends(_verify_api_key)])
+    def reload_adapter() -> dict[str, Any]:
+        return service.sync_serving_adapter_from_db()
+
     @app.post("/v1/adapters/{version}/promote", dependencies=[Depends(_verify_api_key)])
     def promote_adapter(version: str) -> dict[str, Any]:
-        try:
-            rec = service.registry.promote(version, actor="api")
-            return rec.model_dump()
-        except KeyError as exc:
-            raise HTTPException(404, str(exc)) from exc
+        return service.switch_adapter(version, action="promote", actor="api")
 
     @app.post("/v1/adapters/{version}/rollback", dependencies=[Depends(_verify_api_key)])
     def rollback_adapter(version: str) -> dict[str, Any]:
-        try:
-            rec = service.registry.rollback(version, actor="api")
-            return rec.model_dump()
-        except KeyError as exc:
-            raise HTTPException(404, str(exc)) from exc
+        return service.switch_adapter(
+            version, action="rollback", actor="api", reason="manual_rollback"
+        )
 
     @app.get("/v1/audit/events", dependencies=[Depends(_verify_api_key)])
     def audit_events(limit: int = Query(default=100, ge=1, le=1000)) -> list[dict[str, Any]]:

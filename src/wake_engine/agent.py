@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -31,6 +32,14 @@ class BaseInferenceBackend(ABC):
     """Abstract LLM inference backend supporting LoRA hot-swapping."""
 
     active_lora_version: str = "base"
+    active_adapter_path: str | None = None
+
+    def get_loaded_adapter_info(self) -> dict[str, Any]:
+        """Inspect the adapter actually loaded in the inference backend (independent of registry)."""
+        return {
+            "active_lora_version": self.active_lora_version,
+            "active_adapter_path": self.active_adapter_path,
+        }
 
     def for_evaluation(self) -> BaseInferenceBackend:
         """Create an independent adapter target before evaluating a candidate."""
@@ -73,8 +82,18 @@ class MockLoRABackend(BaseInferenceBackend):
 
     def __init__(self) -> None:
         self.active_lora_version = "base"
+        self.active_adapter_path: str | None = None
         self._lora_weights: dict[str, str] = {}
         self._adapter_history: list[str] = ["base"]
+
+    def get_loaded_adapter_info(self) -> dict[str, Any]:
+        return {
+            "backend": "mock",
+            "active_lora_version": self.active_lora_version,
+            "active_adapter_path": self.active_adapter_path,
+            "parametric_keys": sorted(self._lora_weights.keys()),
+            "adapter_history": list(self._adapter_history),
+        }
 
     @staticmethod
     def _tokenize(text: str) -> set[str]:
@@ -91,10 +110,27 @@ class MockLoRABackend(BaseInferenceBackend):
         adapter_path: str | Path | None = None,
         learned_knowledge: dict[str, str] | None = None,
     ) -> None:
+        loaded_from_manifest: dict[str, str] | None = None
+        if adapter_path is not None:
+            p = Path(adapter_path)
+            if not p.exists():
+                raise FileNotFoundError(f"Mock adapter path does not exist: {adapter_path}")
+            manifest_file = p / "adapter_manifest.json"
+            if manifest_file.exists():
+                manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+                raw_lk = manifest.get("learned_knowledge")
+                if isinstance(raw_lk, dict):
+                    loaded_from_manifest = {
+                        str(k).strip().lower(): str(v).strip() for k, v in raw_lk.items()
+                    }
         self.active_lora_version = version
-        if learned_knowledge:
+        self.active_adapter_path = str(adapter_path) if adapter_path is not None else None
+        if learned_knowledge is not None:
             for k, v in learned_knowledge.items():
                 self._lora_weights[k.strip().lower()] = v.strip()
+        elif loaded_from_manifest is not None:
+            # Switching/rolling back to a persisted adapter replaces active mock weights
+            self._lora_weights = dict(loaded_from_manifest)
         self._adapter_history.append(version)
         logger.info(
             "Hot-swapped MockLoRA -> %s (%d parametric entries)",
@@ -276,6 +312,7 @@ class HuggingFaceLoRABackend(BaseInferenceBackend):
         self.load_in_4bit = load_in_4bit
         self.temperature = temperature
         self.active_lora_version = "base"
+        self.active_adapter_path = None
         self._model_lock = RLock()
         self._shared_holder: list[Any] | None = None
         self._owned_adapter_name: str | None = None
@@ -312,6 +349,7 @@ class HuggingFaceLoRABackend(BaseInferenceBackend):
             shadow.load_in_4bit = self.load_in_4bit
             shadow.temperature = self.temperature
             shadow.active_lora_version = self.active_lora_version
+            shadow.active_adapter_path = self.active_adapter_path
             shadow.tokenizer = self.tokenizer
             shadow._model_lock = self._model_lock
             shadow._shared_holder = self._shared_holder
@@ -350,6 +388,31 @@ class HuggingFaceLoRABackend(BaseInferenceBackend):
                     pass
             self._owned_adapter_name = None
 
+    def get_loaded_adapter_info(self) -> dict[str, Any]:
+        """Inspect active PEFT adapter directly from the live PyTorch model."""
+        with self._model_lock:
+            model = self._shared_holder[0] if self._shared_holder is not None else self.model
+            peft_loaded = (
+                bool(self._shared_holder[1])
+                if self._shared_holder is not None
+                else self._peft_loaded
+            )
+            peft_active = getattr(model, "active_adapter", None) if peft_loaded else None
+            peft_adapters = (
+                sorted(str(k) for k in getattr(model, "peft_config", {}).keys())
+                if peft_loaded
+                else []
+            )
+            return {
+                "backend": "hf",
+                "base_model": self.base_model_name_or_path,
+                "active_lora_version": self.active_lora_version,
+                "active_adapter_path": self.active_adapter_path,
+                "peft_loaded": peft_loaded,
+                "peft_active_adapter": peft_active,
+                "peft_loaded_adapters": peft_adapters,
+            }
+
     def hot_swap_lora(
         self,
         version: str,
@@ -358,6 +421,19 @@ class HuggingFaceLoRABackend(BaseInferenceBackend):
     ) -> None:
         if adapter_path is None or not Path(adapter_path).exists():
             raise FileNotFoundError(f"LoRA adapter path does not exist: {adapter_path}")
+        adapter_dir = Path(adapter_path)
+        cfg_file = adapter_dir / "adapter_config.json"
+        if cfg_file.exists():
+            raw_cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
+            cfg_base = str(raw_cfg.get("base_model_name_or_path", "")).strip()
+            if cfg_base:
+                norm_cfg_base = cfg_base.replace("\\", "/").rstrip("/")
+                norm_self_base = self.base_model_name_or_path.replace("\\", "/").rstrip("/")
+                if norm_cfg_base != norm_self_base:
+                    raise ValueError(
+                        f"Adapter {version} base_model_name_or_path '{cfg_base}' "
+                        f"does not match serving base model '{self.base_model_name_or_path}'"
+                    )
         from peft import PeftModel
 
         with self._model_lock:
@@ -373,7 +449,9 @@ class HuggingFaceLoRABackend(BaseInferenceBackend):
                 )
                 peft_loaded = True
             else:
-                model.load_adapter(str(adapter_path), adapter_name=version)
+                existing_adapters = getattr(model, "peft_config", {})
+                if version not in existing_adapters:
+                    model.load_adapter(str(adapter_path), adapter_name=version)
                 model.set_adapter(version)
 
             self.model = model
@@ -383,6 +461,7 @@ class HuggingFaceLoRABackend(BaseInferenceBackend):
                 self._shared_holder[1] = peft_loaded
                 self._owned_adapter_name = version
             self.active_lora_version = version
+            self.active_adapter_path = str(adapter_path)
 
     def generate(
         self,

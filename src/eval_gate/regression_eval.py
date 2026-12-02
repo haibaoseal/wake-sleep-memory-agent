@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -9,6 +10,7 @@ from typing import Any, Sequence
 
 from pydantic import BaseModel, Field
 
+from src.config import EvalGateConfig
 from src.wake_engine.agent import BaseInferenceBackend, MockLoRABackend
 
 # Compact built-in fallback used ONLY in fast unit tests when evals/regression_v1.jsonl is not requested.
@@ -56,10 +58,32 @@ class RegressionEvaluator:
         benchmark_items: Sequence[tuple[str, str, str]] | None = None,
         baseline_mock_accuracy: float = 0.85,
         answer_texts: Sequence[str] | None = None,
+        dataset_path: str = "builtin",
+        dataset_sha256: str = "",
     ) -> None:
-        self.items = list(benchmark_items or DEFAULT_REGRESSION_BENCHMARK)
+        self.items = list(benchmark_items if benchmark_items is not None else DEFAULT_REGRESSION_BENCHMARK)
         self.answer_texts = list(answer_texts) if answer_texts is not None else [""] * len(self.items)
         self.baseline_mock_accuracy = baseline_mock_accuracy
+        self.dataset_path = dataset_path
+        if dataset_sha256:
+            self.dataset_sha256 = dataset_sha256
+        else:
+            serialized = json.dumps(self.items, ensure_ascii=False).encode("utf-8")
+            self.dataset_sha256 = hashlib.sha256(serialized).hexdigest()
+
+    @classmethod
+    def from_config(cls, eval_cfg: EvalGateConfig) -> RegressionEvaluator:
+        """Strictly construct RegressionEvaluator from EvalGateConfig (no silent fallback)."""
+        raw_path = (eval_cfg.regression_eval_path or "").strip()
+        if not raw_path:
+            raise ValueError("eval_gate.regression_eval_path is empty; specify a JSONL path or 'builtin'")
+        if raw_path.lower() == "builtin":
+            items = list(DEFAULT_REGRESSION_BENCHMARK)
+            if eval_cfg.regression_subset_size > 0:
+                items = items[: eval_cfg.regression_subset_size]
+            return cls(benchmark_items=items, dataset_path="builtin")
+        max_items = eval_cfg.regression_subset_size if eval_cfg.regression_subset_size > 0 else None
+        return cls.from_jsonl(raw_path, max_items=max_items)
 
     @classmethod
     def from_jsonl(
@@ -67,27 +91,59 @@ class RegressionEvaluator:
         jsonl_path: str | Path = "evals/regression_v1.jsonl",
         max_items: int | None = None,
     ) -> RegressionEvaluator:
-        """Load the canonical real GSM8K + MMLU regression benchmark from JSONL."""
+        """Load a regression benchmark from JSONL with strict validation and SHA-256 provenance."""
         path = Path(jsonl_path)
+        if not path.exists():
+            raise FileNotFoundError(f"Configured regression eval dataset not found: {path}")
+        if not path.is_file():
+            raise ValueError(f"Configured regression eval path is not a file: {path}")
+
+        raw_bytes = path.read_bytes()
+        sha = hashlib.sha256(raw_bytes.replace(b"\r\n", b"\n")).hexdigest()
         items: list[tuple[str, str, str]] = []
         ans_texts: list[str] = []
-        with path.open("r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                row: dict[str, Any] = json.loads(line)
-                items.append((str(row["domain"]), str(row["question"]), str(row["answer"])))
-                ans_texts.append(str(row.get("answer_text", "")))
-        if max_items is not None and max_items > 0:
+        for lineno, line in enumerate(raw_bytes.decode("utf-8").splitlines(), start=1):
+            stripped = line.strip()
+            if not stripped:
+                continue
+            try:
+                row: Any = json.loads(stripped)
+            except json.JSONDecodeError as exc:
+                raise ValueError(
+                    f"Malformed JSON in regression dataset {path} at line {lineno}: {exc}"
+                ) from exc
+            if not isinstance(row, dict):
+                raise ValueError(
+                    f"Expected JSON object in regression dataset {path} at line {lineno}"
+                )
+            for req_key in ("domain", "question", "answer"):
+                if req_key not in row or str(row[req_key]).strip() == "":
+                    raise ValueError(
+                        f"Missing required field '{req_key}' in regression dataset {path} at line {lineno}"
+                    )
+            items.append((str(row["domain"]), str(row["question"]), str(row["answer"])))
+            ans_texts.append(str(row.get("answer_text", "")))
+
+        if not items:
+            raise ValueError(f"Configured regression eval dataset is empty: {path}")
+
+        if max_items is not None and max_items > 0 and max_items < len(items):
             # Stratified slice: half GSM8K, half MMLU when both present
             gsm = [(i, t) for i, t in zip(items, ans_texts) if i[0] == "gsm8k"]
             mmlu = [(i, t) for i, t in zip(items, ans_texts) if i[0] != "gsm8k"]
-            half = max_items // 2
-            selected = gsm[:half] + mmlu[: max_items - min(half, len(gsm))]
+            if gsm and mmlu:
+                half = max_items // 2
+                selected = gsm[:half] + mmlu[: max_items - min(half, len(gsm))]
+            else:
+                selected = list(zip(items, ans_texts))[:max_items]
             items = [i for i, _ in selected]
             ans_texts = [t for _, t in selected]
-        return cls(benchmark_items=items, answer_texts=ans_texts)
+        return cls(
+            benchmark_items=items,
+            answer_texts=ans_texts,
+            dataset_path=str(jsonl_path),
+            dataset_sha256=sha,
+        )
 
     @staticmethod
     def _normalize(text: str) -> str:

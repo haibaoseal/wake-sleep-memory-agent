@@ -210,6 +210,90 @@ class EpisodicMemoryDB:
         row = self._conn.execute("SELECT * FROM serving_adapter WHERE slot=1").fetchone()
         return row if isinstance(row, sqlite3.Row) else None
 
+    def set_serving_adapter(
+        self,
+        cycle: int,
+        version: str,
+        path: str,
+        base: str,
+    ) -> None:
+        """Persist the active serving adapter pointer (slot=1) atomically."""
+        with self._conn:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO serving_adapter (slot, cycle, version, path, base) "
+                "VALUES (1, ?, ?, ?, ?)",
+                (cycle, version, path, base),
+            )
+
+    def reactivate_consolidated_memories(
+        self,
+        memory_ids: list[str] | None = None,
+        min_cycle_exclusive: int | None = None,
+        reason: str = "adapter_rollback",
+        cycle: int = 0,
+    ) -> list[str]:
+        """Re-activate CONSOLIDATED memories that depended on a rolled-back adapter.
+
+        Safety invariants:
+        - NEVER resurrects DEPRECATED records (e.g. facts later corrected by the user).
+        - NEVER re-activates a consolidated record if its conflict_group already has an
+          ACTIVE record (newer online correction takes precedence).
+        """
+        now = time.time()
+        cur = self._conn.cursor()
+        candidate_rows: list[sqlite3.Row] = []
+        if memory_ids:
+            placeholders = ",".join("?" for _ in memory_ids)
+            candidate_rows = cur.execute(
+                f"SELECT memory_id, entity_key, conflict_group, status, consolidation_cycle "
+                f"FROM memories WHERE memory_id IN ({placeholders}) AND status = ?",
+                (*memory_ids, MemoryStatus.CONSOLIDATED.value),
+            ).fetchall()
+        elif min_cycle_exclusive is not None:
+            candidate_rows = cur.execute(
+                "SELECT memory_id, entity_key, conflict_group, status, consolidation_cycle "
+                "FROM memories WHERE status = ? AND consolidation_cycle > ?",
+                (MemoryStatus.CONSOLIDATED.value, min_cycle_exclusive),
+            ).fetchall()
+        else:
+            return []
+
+        reactivated: list[str] = []
+        with self._conn:
+            for row in candidate_rows:
+                mid = str(row["memory_id"])
+                group = str(row["conflict_group"])
+                # Guard: never resurrect if a newer ACTIVE memory already exists in this group
+                has_active = cur.execute(
+                    "SELECT 1 FROM memories WHERE conflict_group = ? AND status = ? LIMIT 1",
+                    (group, MemoryStatus.ACTIVE.value),
+                ).fetchone()
+                if has_active is not None:
+                    continue
+                cur.execute(
+                    "UPDATE memories SET status = ? WHERE memory_id = ? AND status = ?",
+                    (MemoryStatus.ACTIVE.value, mid, MemoryStatus.CONSOLIDATED.value),
+                )
+                self._log_transition_cur(
+                    cur,
+                    memory_id=mid,
+                    entity_key=str(row["entity_key"]),
+                    old_status=MemoryStatus.CONSOLIDATED.value,
+                    new_status=MemoryStatus.ACTIVE.value,
+                    reason=reason,
+                    cycle=cycle,
+                    timestamp=now,
+                )
+                reactivated.append(mid)
+
+            if reactivated:
+                self._qdrant.set_payload(
+                    collection_name=self._collection,
+                    payload={"status": MemoryStatus.ACTIVE.value},
+                    points=[_memory_id_to_point_id(mid) for mid in reactivated],
+                )
+        return reactivated
+
     def _ensure_qdrant_collection(self) -> None:
         existing = [c.name for c in self._qdrant.get_collections().collections]
         if self._collection not in existing:
