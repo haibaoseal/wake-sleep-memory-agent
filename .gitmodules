@@ -1,0 +1,6 @@
+[submodule "third_party/MemoryAgentBench"]
+	path = third_party/MemoryAgentBench
+	url = https://github.com/HUST-AI-HYZ/MemoryAgentBench.git
+[submodule "third_party/sleeping-llm"]
+	path = third_party/sleeping-llm
+	url = https://github.com/vbario/sleeping-llm.git
