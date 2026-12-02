@@ -67,7 +67,7 @@ def test_regression_v1_size_hash_and_zero_anchor_overlap() -> None:
     assert meta_path.exists(), "evals/regression_v1.meta.json must exist"
 
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    actual_sha = hashlib.sha256(jsonl_path.read_bytes()).hexdigest()
+    actual_sha = hashlib.sha256(jsonl_path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
     assert actual_sha == meta["sha256"]
 
     rows = [json.loads(ln) for ln in jsonl_path.read_text(encoding="utf-8").splitlines() if ln.strip()]

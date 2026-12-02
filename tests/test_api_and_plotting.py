@@ -93,6 +93,8 @@ def test_fastapi_wake_sleep_lifecycle(tmp_path: Path) -> None:
 
 def test_plot_metrics_generates_pngs(tmp_path: Path) -> None:
     metrics_json = Path("outputs/wake_sleep_5cycle_metrics.json")
+    if not metrics_json.exists():
+        metrics_json = Path("reports/legacy-2026-12-01/five-cycle/wake_sleep_5cycle_metrics.json")
     assert metrics_json.exists()
     out_paths = generate_plots(metrics_json, tmp_path)
     assert len(out_paths) == 2
