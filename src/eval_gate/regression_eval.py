@@ -116,12 +116,14 @@ class RegressionEvaluator:
                 raise ValueError(
                     f"Expected JSON object in regression dataset {path} at line {lineno}"
                 )
-            for req_key in ("domain", "question", "answer"):
-                if req_key not in row or str(row[req_key]).strip() == "":
+            for key in ("domain", "question", "answer"):
+                value = row.get(key)
+                valid_types = (str, int, float) if key == "answer" else (str,)
+                if isinstance(value, bool) or not isinstance(value, valid_types) or not str(value).strip():
                     raise ValueError(
-                        f"Missing required field '{req_key}' in regression dataset {path} at line {lineno}"
+                        f"Invalid required field '{key}' in regression dataset {path} at line {lineno}"
                     )
-            items.append((str(row["domain"]), str(row["question"]), str(row["answer"])))
+            items.append((row["domain"].strip(), row["question"].strip(), str(row["answer"]).strip()))
             ans_texts.append(str(row.get("answer_text", "")))
 
         if not items:
@@ -132,8 +134,9 @@ class RegressionEvaluator:
             gsm = [(i, t) for i, t in zip(items, ans_texts) if i[0] == "gsm8k"]
             mmlu = [(i, t) for i, t in zip(items, ans_texts) if i[0] != "gsm8k"]
             if gsm and mmlu:
-                half = max_items // 2
-                selected = gsm[:half] + mmlu[: max_items - min(half, len(gsm))]
+                # Keep both domains balanced; fill any shortage from the other domain.
+                gsm_count = min(len(gsm), max(max_items // 2, max_items - len(mmlu)))
+                selected = gsm[:gsm_count] + mmlu[:max_items - gsm_count]
             else:
                 selected = list(zip(items, ans_texts))[:max_items]
             items = [i for i, _ in selected]
