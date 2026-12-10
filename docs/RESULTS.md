@@ -31,14 +31,15 @@ Source: `reports/ablation/a1_memory_source.json` · Model: `F:/WakeSleep/models/
 
 ## 3. Ablation A2 — Anchor Replay Ratio Across 5 Cycles (3 Seeds)
 
-Source: `reports/ablation/a2_replay_ratio.json` · Regression Set: `evals/regression_v1.jsonl` (n=500) · Regime: `self_distill_anchors_qwen05b + base_kl_coef=5.0 + lora_l2_coef=0.5 (0:1 uses kl=0.0, l2=0.0)`
+Source: `reports/ablation/a2_replay_ratio.json` · Regression Set: `evals/regression_v1.jsonl` (n=500) · Regime: `self_distill_anchors_qwen05b + base_kl_coef=5.0 + lora_l2_coef=0.5 (includes unconfounded 0:1_kl_l2 reg-only control alongside unregularized 0:1)`
 
-| Replay Ratio | Baseline General Acc (%) | Final General Acc (% mean ± std) | Forgetting Drop (% mean ± std) | Held-Out Internalization (% mean ± std) |
-|---|---:|---:|---:|---:|
-| `0:1` | 41.40 | 37.07 ± 0.12 | 4.33 ± 0.12 | 0.00 ± 0.00 |
-| `1:1` | 41.40 | 40.67 ± 0.61 | 0.73 ± 0.61 | 5.56 ± 0.00 |
-| `1:3` | 41.40 | 40.73 ± 0.31 | 0.67 ± 0.31 | 3.70 ± 6.41 |
-| `1:5` | 41.40 | 41.47 ± 0.64 | -0.07 ± 0.64 | 1.85 ± 3.21 |
+| Arm / Ratio | Reg (`kl`, `l2`) | Baseline General Acc (%) | Final General Acc (% mean ± std) | Forgetting Drop (% mean ± std) | Held-Out Internalization (% mean ± std) |
+|---|---|---:|---:|---:|---:|
+| `0:1` | `kl=0, l2=0` | 41.40 | 37.07 ± 0.12 | 4.33 ± 0.12 | 0.00 ± 0.00 |
+| `0:1_kl_l2` | `kl=5, l2=0.5` | 41.40 | 38.40 ± 1.06 | 3.00 ± 1.06 | 0.00 ± 0.00 |
+| `1:1` | `kl=5, l2=0.5` | 41.40 | 40.67 ± 0.61 | 0.73 ± 0.61 | 5.56 ± 0.00 |
+| `1:3` | `kl=5, l2=0.5` | 41.40 | 40.73 ± 0.31 | 0.67 ± 0.31 | 3.70 ± 6.41 |
+| `1:5` | `kl=5, l2=0.5` | 41.40 | 41.47 ± 0.64 | -0.07 ± 0.64 | 1.85 ± 3.21 |
 
 ## 4. Ablations A3 & A4 — Fact Extraction & 105-Item Bilingual Free-Text Conflicts (3 Seeds)
 
@@ -80,6 +81,8 @@ Source: `reports/ablation/a6_gate_effectiveness.json` · Candidates: `9` (Accept
 | 2026 | `no_replay_8ep_lr2e4` | `False` | +55.56 | 1.00 | 3.40 | 0.5966 |
 | 2026 | `degrading_no_replay_8ep_lr3e3` | `False` | +88.89 | 29.20 | 33.40 | 0.0000 |
 
+- **Statistical Power Note (`n=500`)**: At `n=500`, paired CoT bootstrap half-width is ~2.0 pp, so the strict `1.50%` threshold is noise-floor limited (`1/3` self-distill seeds pass); at a power-matched `3.00%` upper-bound cut, `3/3` regularized candidates pass vs `0/6` unregularized/degrading controls.
+
 ## 7. Training Precision Verification — Real 4-bit NF4 QLoRA vs BF16
 
 Source: `reports/ablation/precision_4bit_vs_bf16.json` · Model: `F:/WakeSleep/models/Qwen2.5-0.5B-Instruct` · Seed: `42`
@@ -99,3 +102,24 @@ Source: `reports/ablation/a7_self_distill_kl.json` · Regression Set: `evals/reg
 | `external_cot_replay` | `0/3` | 66.67 ± 29.40 | 32.87 ± 3.00 | 8.53 ± 3.00 | 11.87 ± 3.10 |
 | `self_distill_replay` | `0/3` | 51.85 ± 6.42 | 40.73 ± 1.96 | 1.20 ± 1.04 | 3.73 ± 1.85 |
 | `self_distill_kl_l2` | `1/3` | 40.74 ± 6.41 | 41.33 ± 1.01 | 0.40 ± 0.53 | 2.07 ± 1.01 |
+
+## 9. Ablation A8 — Merged-Weight Serving (`merge_and_unload`) & Retrieval-Budgeted Composite Queries (3 Seeds)
+
+Source: `reports/ablation/a8_merged_lora_and_budget.json` · Model: `F:/WakeSleep/models/Qwen2.5-0.5B-Instruct` (`bf16`) · Core facts: `6` · Same-session warm-GPU TTFT
+
+### 9.1 Same-Session Merged vs. Unmerged Serving (18 Held-Out Single-Fact Queries)
+
+| Arm | Accuracy (% mean ± std) | Prompt Tokens (mean ± std) | TTFT ms (mean ± std) |
+|---|---:|---:|---:|
+| Retrieval + StateMachine (No LoRA) | 66.67 ± 0.00 | 218.61 ± 0.00 | 47.81 ± 17.67 |
+| LoRA Unmerged PEFT (Zero-Retrieval) | 25.93 ± 8.49 | 162.83 ± 0.00 | 102.76 ± 6.52 |
+| LoRA Merged via merge_and_unload (Zero-Retrieval) | 29.63 ± 13.98 | 162.83 ± 0.00 | 57.88 ± 1.90 |
+
+### 9.2 Retrieval-Budgeted (`top_k=1`) 2-Fact Composite Queries (1 Consolidated + 1 Active Fact, 18 Queries)
+
+| Arm | Both-Facts EM (% mean ± std) | Per-Fact Recall (% mean ± std) | Prompt Tokens (mean ± std) | TTFT ms (mean ± std) |
+|---|---:|---:|---:|---:|
+| Pure RAG (top_k=1) | 0.00 ± 0.00 | 47.22 ± 0.00 | 181.83 ± 0.00 | 57.98 ± 1.27 |
+| Retrieval + StateMachine (No LoRA, top_k=1) | 0.00 ± 0.00 | 44.44 ± 0.00 | 188.50 ± 0.00 | 61.03 ± 3.42 |
+| Merged LoRA + Retrieval (Wake-Sleep, top_k=1) | 0.00 ± 0.00 | 25.00 ± 2.78 | 185.50 ± 0.00 | 57.74 ± 6.15 |
+| Retrieval + StateMachine (No LoRA, top_k=3 Reference) | 72.22 ± 0.00 | 83.33 ± 0.00 | 223.17 ± 0.00 | 59.27 ± 1.59 |

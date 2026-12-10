@@ -77,9 +77,12 @@ def _check_committed_reports_and_readme(errors: list[str]) -> None:
     if a2.exists():
         data = json.loads(a2.read_text(encoding="utf-8"))
         d0 = f"{data['results']['0:1']['general_forgetting_drop_pct']['mean']:.2f}"
+        d0_reg = f"{data['results']['0:1_kl_l2']['general_forgetting_drop_pct']['mean']:.2f}"
         d3 = f"{data['results']['1:3']['general_forgetting_drop_pct']['mean']:.2f}"
-        if d0 not in readme or d3 not in readme:
-            errors.append(f"README.md missing A2 5-cycle forgetting drops ({d0}, {d3}) from {a2.relative_to(ROOT)}")
+        if d0 not in readme or d0_reg not in readme or d3 not in readme:
+            errors.append(
+                f"README.md missing A2 5-cycle forgetting drops ({d0}, {d0_reg}, {d3}) from {a2.relative_to(ROOT)}"
+            )
 
     a7 = ROOT / "reports" / "ablation" / "a7_self_distill_kl.json"
     if a7.exists():
@@ -89,6 +92,16 @@ def _check_committed_reports_and_readme(errors: list[str]) -> None:
         if kl_drop not in readme or ext_drop not in readme:
             errors.append(
                 f"README.md missing A7 forgetting drops ({ext_drop}, {kl_drop}) from {a7.relative_to(ROOT)}"
+            )
+
+    a8 = ROOT / "reports" / "ablation" / "a8_merged_lora_and_budget.json"
+    if a8.exists():
+        data = json.loads(a8.read_text(encoding="utf-8"))
+        unm = f"{data['same_session_single_fact']['LoRA Unmerged PEFT (Zero-Retrieval)']['ttft_ms']['mean']:.2f}"
+        mrg = f"{data['same_session_single_fact']['LoRA Merged via merge_and_unload (Zero-Retrieval)']['ttft_ms']['mean']:.2f}"
+        if unm not in readme or mrg not in readme:
+            errors.append(
+                f"README.md missing A8 same-session TTFT ({unm}, {mrg}) from {a8.relative_to(ROOT)}"
             )
 
 

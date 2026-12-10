@@ -1,0 +1,183 @@
+{
+  "experiment": "A8_merged_lora_and_budget",
+  "git_commit": "39f60fb",
+  "seeds": [
+    42,
+    1337,
+    2026
+  ],
+  "simulated": false,
+  "model": "F:/WakeSleep/models/Qwen2.5-0.5B-Instruct",
+  "precision": "bf16",
+  "num_core_facts": 6,
+  "num_single_queries": 18,
+  "num_composite_queries": 18,
+  "same_session_single_fact": {
+    "Retrieval + StateMachine (No LoRA)": {
+      "accuracy_pct": {
+        "mean": 66.67,
+        "std": 0.0
+      },
+      "ttft_ms": {
+        "mean": 47.81,
+        "std": 17.67
+      },
+      "prompt_tokens": {
+        "mean": 218.61,
+        "std": 0.0
+      },
+      "per_seed_accuracy": [
+        66.67,
+        66.67,
+        66.67
+      ],
+      "per_seed_ttft_ms": [
+        27.42,
+        58.56,
+        57.46
+      ]
+    },
+    "LoRA Unmerged PEFT (Zero-Retrieval)": {
+      "accuracy_pct": {
+        "mean": 25.93,
+        "std": 8.49
+      },
+      "ttft_ms": {
+        "mean": 102.76,
+        "std": 6.52
+      },
+      "prompt_tokens": {
+        "mean": 162.83,
+        "std": 0.0
+      },
+      "per_seed_accuracy": [
+        16.67,
+        33.33,
+        27.78
+      ],
+      "per_seed_ttft_ms": [
+        100.81,
+        110.03,
+        97.44
+      ]
+    },
+    "LoRA Merged via merge_and_unload (Zero-Retrieval)": {
+      "accuracy_pct": {
+        "mean": 29.63,
+        "std": 13.98
+      },
+      "ttft_ms": {
+        "mean": 57.88,
+        "std": 1.9
+      },
+      "prompt_tokens": {
+        "mean": 162.83,
+        "std": 0.0
+      },
+      "per_seed_accuracy": [
+        16.67,
+        44.44,
+        27.78
+      ],
+      "per_seed_ttft_ms": [
+        55.69,
+        59.14,
+        58.8
+      ]
+    }
+  },
+  "budget_constrained_composite": {
+    "Pure RAG (top_k=1)": {
+      "both_facts_em_pct": {
+        "mean": 0.0,
+        "std": 0.0
+      },
+      "per_fact_recall_pct": {
+        "mean": 47.22,
+        "std": 0.0
+      },
+      "ttft_ms": {
+        "mean": 57.98,
+        "std": 1.27
+      },
+      "prompt_tokens": {
+        "mean": 181.83,
+        "std": 0.0
+      },
+      "per_seed_both_em": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "Retrieval + StateMachine (No LoRA, top_k=1)": {
+      "both_facts_em_pct": {
+        "mean": 0.0,
+        "std": 0.0
+      },
+      "per_fact_recall_pct": {
+        "mean": 44.44,
+        "std": 0.0
+      },
+      "ttft_ms": {
+        "mean": 61.03,
+        "std": 3.42
+      },
+      "prompt_tokens": {
+        "mean": 188.5,
+        "std": 0.0
+      },
+      "per_seed_both_em": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "Merged LoRA + Retrieval (Wake-Sleep, top_k=1)": {
+      "both_facts_em_pct": {
+        "mean": 0.0,
+        "std": 0.0
+      },
+      "per_fact_recall_pct": {
+        "mean": 25.0,
+        "std": 2.78
+      },
+      "ttft_ms": {
+        "mean": 57.74,
+        "std": 6.15
+      },
+      "prompt_tokens": {
+        "mean": 185.5,
+        "std": 0.0
+      },
+      "per_seed_both_em": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "Retrieval + StateMachine (No LoRA, top_k=3 Reference)": {
+      "both_facts_em_pct": {
+        "mean": 72.22,
+        "std": 0.0
+      },
+      "per_fact_recall_pct": {
+        "mean": 83.33,
+        "std": 0.0
+      },
+      "ttft_ms": {
+        "mean": 59.27,
+        "std": 1.59
+      },
+      "prompt_tokens": {
+        "mean": 223.17,
+        "std": 0.0
+      },
+      "per_seed_both_em": [
+        72.22,
+        72.22,
+        72.22
+      ]
+    }
+  }
+}

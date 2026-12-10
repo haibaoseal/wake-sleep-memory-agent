@@ -1,6 +1,6 @@
 {
   "experiment": "A2_replay_ratio",
-  "git_commit": "a36debe",
+  "git_commit": "39f60fb",
   "seeds": [
     42,
     1337,
@@ -12,7 +12,7 @@
   "precision": "bf16",
   "regression_source": "evals/regression_v1.jsonl",
   "regression_eval_items": 500,
-  "anchor_regime": "self_distill_anchors_qwen05b + base_kl_coef=5.0 + lora_l2_coef=0.5 (0:1 uses kl=0.0, l2=0.0)",
+  "anchor_regime": "self_distill_anchors_qwen05b + base_kl_coef=5.0 + lora_l2_coef=0.5 (includes unconfounded 0:1_kl_l2 reg-only control alongside unregularized 0:1)",
   "baseline_gsm8k_acc_pct": 40.0,
   "baseline_mmlu_acc_pct": 42.8,
   "results": {
@@ -35,6 +35,29 @@
         4.2,
         4.4,
         4.4
+      ]
+    },
+    "0:1_kl_l2": {
+      "replay_ratio": 0.0,
+      "kl_coef": 5.0,
+      "lora_l2_coef": 0.5,
+      "baseline_general_acc_pct": 41.4,
+      "final_general_acc_pct": {
+        "mean": 38.4,
+        "std": 1.06
+      },
+      "general_forgetting_drop_pct": {
+        "mean": 3.0,
+        "std": 1.06
+      },
+      "held_out_internalization_pct": {
+        "mean": 0.0,
+        "std": 0.0
+      },
+      "per_seed_drops": [
+        1.8,
+        3.8,
+        3.4
       ]
     },
     "1:1": {
