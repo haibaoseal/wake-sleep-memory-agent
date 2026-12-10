@@ -200,8 +200,8 @@ def run_a1_memory_source(
             with tempfile.TemporaryDirectory() as tmpd:
                 arm_cfg.sleep_worker.lora.output_dir = tmpd
                 arm_cfg.sleep_worker.lora.num_train_epochs = 4
-                arm_cfg.sleep_worker.lora.per_device_train_batch_size = 4
-                arm_cfg.sleep_worker.lora.gradient_accumulation_steps = 2
+                arm_cfg.sleep_worker.lora.per_device_train_batch_size = 2
+                arm_cfg.sleep_worker.lora.gradient_accumulation_steps = 4
                 arm_cfg.sleep_worker.lora.seed = seed
                 active_mems = ws.db.list_memories(status=MemoryStatus.ACTIVE)
                 synth = DataSynthesizer(views_per_memory=3)

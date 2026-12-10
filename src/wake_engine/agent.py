@@ -371,6 +371,11 @@ class HuggingFaceLoRABackend(BaseInferenceBackend):
 
         if self._shared_holder is None:
             if hasattr(self, "model") and self.model is not None:
+                if not self.load_in_4bit:
+                    try:
+                        self.model.to("cpu")
+                    except Exception:
+                        pass
                 del self.model
                 self.model = None
                 gc.collect()

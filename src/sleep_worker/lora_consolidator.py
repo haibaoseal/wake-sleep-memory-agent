@@ -401,9 +401,27 @@ class LoRAConsolidator:
             remove_unused_columns=False,
         )
 
-        if kl_coef > 0.0 or lora_l2_coef > 0.0:
-            import torch.nn.functional as F
+        import torch.nn.functional as F
 
+        def _chunked_forward_kl(
+            stud_sel: Any,
+            base_sel: Any,
+            temp: float,
+            chunk_tokens: int = 256,
+        ) -> Any:
+            """Exact mean forward KL(p_base || p_stud) computed in token chunks to cap FP32 VRAM."""
+            n_tok = int(stud_sel.shape[0])
+            if n_tok == 0:
+                return stud_sel.new_tensor(0.0, dtype=torch.float32)
+            acc = stud_sel.new_tensor(0.0, dtype=torch.float32)
+            for start in range(0, n_tok, chunk_tokens):
+                end = min(start + chunk_tokens, n_tok)
+                s_logp = F.log_softmax(stud_sel[start:end].float() / temp, dim=-1)
+                b_prob = F.softmax(base_sel[start:end].float() / temp, dim=-1)
+                acc = acc + F.kl_div(s_logp, b_prob, reduction="sum")
+            return (acc / float(n_tok)) * (temp * temp)
+
+        if kl_coef > 0.0 or lora_l2_coef > 0.0:
             class _KLRegularizedSFTTrainer(Trainer):
                 """In-place base-model KL + exact Frobenius trust-region LoRA trainer.
 
@@ -449,7 +467,7 @@ class LoRAConsolidator:
                             ep_logits_sel = student_logits[ep_mask, :-1, :][valid_ep].float()
                             ep_loss = F.cross_entropy(ep_logits_sel, ep_labels[valid_ep])
 
-                    # 2. Exact forward KL(p_base || p_lora) using in-place disable_adapter()
+                    # 2. Exact chunked forward KL(p_base || p_lora) using in-place disable_adapter()
                     kl_loss = student_logits.new_tensor(0.0, dtype=torch.float32)
                     if kl_coef > 0.0 and hasattr(mdl, "disable_adapter"):
                         if anchor_mask.any():
@@ -459,11 +477,9 @@ class LoRAConsolidator:
                                     base_a_logits = mdl(
                                         input_ids=input_ids[anchor_mask],
                                         attention_mask=attn[anchor_mask],
-                                    ).logits[:, :-1, :][a_valid].float()
-                                stud_a_logits = student_logits[anchor_mask, :-1, :][a_valid].float()
-                                s_logp = F.log_softmax(stud_a_logits / kl_temp, dim=-1)
-                                b_prob = F.softmax(base_a_logits / kl_temp, dim=-1)
-                                kl_loss = F.kl_div(s_logp, b_prob, reduction="batchmean") * (kl_temp * kl_temp)
+                                    ).logits[:, :-1, :][a_valid]
+                                stud_a_logits = student_logits[anchor_mask, :-1, :][a_valid]
+                                kl_loss = _chunked_forward_kl(stud_a_logits, base_a_logits, kl_temp)
                         elif ep_mask.any():
                             p_valid = (shift_labels[ep_mask] == -100) & shift_attn[ep_mask]
                             if p_valid.any():
@@ -471,14 +487,10 @@ class LoRAConsolidator:
                                     base_p_logits = mdl(
                                         input_ids=input_ids[ep_mask],
                                         attention_mask=attn[ep_mask],
-                                    ).logits[:, :-1, :][p_valid].float()
-                                stud_p_logits = student_logits[ep_mask, :-1, :][p_valid].float()
-                                s_logp = F.log_softmax(stud_p_logits / kl_temp, dim=-1)
-                                b_prob = F.softmax(base_p_logits / kl_temp, dim=-1)
-                                kl_loss = (
-                                    0.25
-                                    * F.kl_div(s_logp, b_prob, reduction="batchmean")
-                                    * (kl_temp * kl_temp)
+                                    ).logits[:, :-1, :][p_valid]
+                                stud_p_logits = student_logits[ep_mask, :-1, :][p_valid]
+                                kl_loss = 0.25 * _chunked_forward_kl(
+                                    stud_p_logits, base_p_logits, kl_temp
                                 )
 
                     # 3. Exact LoRA Frobenius trust-region penalty sum ||scale * B @ A||_F^2
@@ -514,17 +526,37 @@ class LoRAConsolidator:
                 data_collator=lambda feats: pad_sft_batch(feats, pad_token_id=pad_id),
             )
         else:
-            # Strip `is_anchor` when standard HF Trainer is used so model.forward stays clean
-            def _collate_no_anchor(feats: list[dict[str, Any]]) -> dict[str, Any]:
-                batch = pad_sft_batch(feats, pad_token_id=pad_id)
-                batch.pop("is_anchor", None)
-                return batch
+            # Slice valid (label != -100) tokens BEFORE FP32 CE cast so large-vocab models
+            # (e.g. Qwen2.5 152k vocab) never allocate multi-GB full-sequence FP32 logits.
+            class _MemoryEfficientSFTTrainer(Trainer):
+                def compute_loss(
+                    self,
+                    mdl: Any,
+                    inputs: dict[str, Any],
+                    return_outputs: bool = False,
+                    **kwargs: Any,
+                ) -> Any:
+                    _ = kwargs
+                    inputs.pop("is_anchor", None)
+                    labels = inputs["labels"]
+                    outputs = mdl(
+                        input_ids=inputs["input_ids"],
+                        attention_mask=inputs["attention_mask"],
+                    )
+                    shift_logits = outputs.logits[:, :-1, :]
+                    shift_labels = labels[:, 1:]
+                    valid = shift_labels != -100
+                    if valid.any():
+                        loss = F.cross_entropy(shift_logits[valid].float(), shift_labels[valid])
+                    else:
+                        loss = outputs.logits.new_tensor(0.0, dtype=torch.float32)
+                    return (loss, outputs) if return_outputs else loss
 
-            trainer = Trainer(
+            trainer = _MemoryEfficientSFTTrainer(
                 model=model,
                 args=train_args,
                 train_dataset=tok_ds,
-                data_collator=_collate_no_anchor,
+                data_collator=lambda feats: pad_sft_batch(feats, pad_token_id=pad_id),
             )
         train_out = trainer.train()
         model.save_pretrained(str(adapter_dir))
@@ -562,9 +594,16 @@ class LoRAConsolidator:
         train_loss = float(train_out.training_loss)
         elapsed_sec = round(time.perf_counter() - t0, 2)
 
-        # Explicitly release training GPU memory so multi-cycle/multi-seed runs never spill to CPU
-        import gc
-
+        # Explicitly release Accelerator/optimizer/model GPU memory so multi-seed runs never leak VRAM
+        if hasattr(trainer, "accelerator"):
+            try:
+                trainer.accelerator.free_memory()
+            except Exception:
+                pass
+        try:
+            model.to("cpu")
+        except Exception:
+            pass
         del trainer, model, base_model
         gc.collect()
         if torch.cuda.is_available():
