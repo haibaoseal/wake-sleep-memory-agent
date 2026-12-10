@@ -37,7 +37,7 @@ def build_response_only_sft_record(
     tokenizer: Any,
     ex: SFTExample,
     max_length: int = 512,
-) -> dict[str, list[int]]:
+) -> dict[str, Any]:
     """Tokenize one SFTExample with prompt tokens masked to -100 and EOS preserved in labels."""
     question = "\n".join(part for part in (ex.instruction, ex.input) if part)
     if getattr(tokenizer, "chat_template", None):
@@ -61,11 +61,12 @@ def build_response_only_sft_record(
         "input_ids": input_ids,
         "labels": labels,
         "attention_mask": attention_mask,
+        "is_anchor": bool(ex.is_anchor),
     }
 
 
 def pad_sft_batch(
-    features: list[dict[str, list[int]]],
+    features: list[dict[str, Any]],
     pad_token_id: int,
     pad_to_multiple_of: int = 8,
 ) -> dict[str, Any]:
@@ -79,17 +80,24 @@ def pad_sft_batch(
     batch_input_ids: list[list[int]] = []
     batch_labels: list[list[int]] = []
     batch_attn: list[list[int]] = []
+    has_anchor_flag = any("is_anchor" in f for f in features)
+    batch_is_anchor: list[bool] = []
     for f in features:
         pad_len = max_len - len(f["input_ids"])
         batch_input_ids.append(f["input_ids"] + [pad_token_id] * pad_len)
         batch_labels.append(f["labels"] + [-100] * pad_len)
         batch_attn.append(f["attention_mask"] + [0] * pad_len)
+        if has_anchor_flag:
+            batch_is_anchor.append(bool(f.get("is_anchor", False)))
 
-    return {
+    out: dict[str, Any] = {
         "input_ids": torch.tensor(batch_input_ids, dtype=torch.long),
         "labels": torch.tensor(batch_labels, dtype=torch.long),
         "attention_mask": torch.tensor(batch_attn, dtype=torch.long),
     }
+    if has_anchor_flag:
+        out["is_anchor"] = torch.tensor(batch_is_anchor, dtype=torch.bool)
+    return out
 
 
 class LoRATrainingResult(BaseModel):
@@ -357,12 +365,16 @@ class LoRAConsolidator:
         )
 
         tok_ds = [build_response_only_sft_record(tokenizer, ex) for ex in mixed_report.examples]
+        kl_coef = float(self.lora_config.kl_coef)
+        kl_temp = max(0.1, float(self.lora_config.kl_temperature))
+
         train_args = TrainingArguments(
             output_dir=str(adapter_dir / "checkpoints"),
             num_train_epochs=self.lora_config.num_train_epochs,
             per_device_train_batch_size=self.lora_config.per_device_train_batch_size,
             gradient_accumulation_steps=self.lora_config.gradient_accumulation_steps,
             learning_rate=self.lora_config.learning_rate,
+            weight_decay=self.lora_config.weight_decay,
             warmup_ratio=0.1,
             lr_scheduler_type="cosine",
             max_grad_norm=1.0,
@@ -373,12 +385,107 @@ class LoRAConsolidator:
             report_to=[],
             remove_unused_columns=False,
         )
-        trainer = Trainer(
-            model=model,
-            args=train_args,
-            train_dataset=tok_ds,
-            data_collator=lambda feats: pad_sft_batch(feats, pad_token_id=pad_id),
-        )
+
+        if kl_coef > 0.0:
+            import torch.nn.functional as F
+
+            class _KLRegularizedSFTTrainer(Trainer):
+                """In-place base-model KL distillation trainer (zero extra base-model VRAM).
+
+                - Episodic rows (`is_anchor == False`): response-only CE loss drives fact memorization.
+                - Anchor rows (`is_anchor == True`): forward KL(p_base || p_lora) across all non-pad
+                  tokens locks general CoT & MMLU logit trajectories onto the frozen base manifold.
+                """
+
+                def compute_loss(
+                    self,
+                    mdl: Any,
+                    inputs: dict[str, Any],
+                    return_outputs: bool = False,
+                    **kwargs: Any,
+                ) -> Any:
+                    _ = kwargs
+                    is_anchor = inputs.pop("is_anchor", None)
+                    labels = inputs["labels"]
+                    attn = inputs["attention_mask"]
+                    input_ids = inputs["input_ids"]
+                    outputs = mdl(input_ids=input_ids, attention_mask=attn)
+                    student_logits = outputs.logits
+                    shift_labels = labels[:, 1:]
+                    shift_attn = attn[:, 1:].bool()
+
+                    if is_anchor is not None:
+                        anchor_mask = is_anchor.to(student_logits.device).bool()
+                    else:
+                        anchor_mask = torch.zeros(
+                            student_logits.shape[0], dtype=torch.bool, device=student_logits.device
+                        )
+                    ep_mask = ~anchor_mask
+
+                    # 1. Response-only CE on episodic rows (slice valid tokens before float cast)
+                    ep_loss = student_logits.new_tensor(0.0, dtype=torch.float32)
+                    if ep_mask.any():
+                        ep_labels = shift_labels[ep_mask]
+                        valid_ep = ep_labels != -100
+                        if valid_ep.any():
+                            ep_logits_sel = student_logits[ep_mask, :-1, :][valid_ep].float()
+                            ep_loss = F.cross_entropy(ep_logits_sel, ep_labels[valid_ep])
+
+                    # 2. Exact forward KL(p_base || p_lora) using in-place disable_adapter()
+                    kl_loss = student_logits.new_tensor(0.0, dtype=torch.float32)
+                    if hasattr(mdl, "disable_adapter"):
+                        if anchor_mask.any():
+                            a_valid = shift_attn[anchor_mask]
+                            if a_valid.any():
+                                with torch.no_grad(), mdl.disable_adapter():
+                                    base_a_logits = mdl(
+                                        input_ids=input_ids[anchor_mask],
+                                        attention_mask=attn[anchor_mask],
+                                    ).logits[:, :-1, :][a_valid].float()
+                                stud_a_logits = student_logits[anchor_mask, :-1, :][a_valid].float()
+                                s_logp = F.log_softmax(stud_a_logits / kl_temp, dim=-1)
+                                b_prob = F.softmax(base_a_logits / kl_temp, dim=-1)
+                                kl_loss = F.kl_div(s_logp, b_prob, reduction="batchmean") * (kl_temp * kl_temp)
+                        elif ep_mask.any():
+                            # Even on episodic-only micro-batches, gently pin prompt representations
+                            p_valid = (shift_labels[ep_mask] == -100) & shift_attn[ep_mask]
+                            if p_valid.any():
+                                with torch.no_grad(), mdl.disable_adapter():
+                                    base_p_logits = mdl(
+                                        input_ids=input_ids[ep_mask],
+                                        attention_mask=attn[ep_mask],
+                                    ).logits[:, :-1, :][p_valid].float()
+                                stud_p_logits = student_logits[ep_mask, :-1, :][p_valid].float()
+                                s_logp = F.log_softmax(stud_p_logits / kl_temp, dim=-1)
+                                b_prob = F.softmax(base_p_logits / kl_temp, dim=-1)
+                                kl_loss = (
+                                    0.25
+                                    * F.kl_div(s_logp, b_prob, reduction="batchmean")
+                                    * (kl_temp * kl_temp)
+                                )
+
+                    total_loss = ep_loss + kl_coef * kl_loss
+                    return (total_loss, outputs) if return_outputs else total_loss
+
+            trainer: Any = _KLRegularizedSFTTrainer(
+                model=model,
+                args=train_args,
+                train_dataset=tok_ds,
+                data_collator=lambda feats: pad_sft_batch(feats, pad_token_id=pad_id),
+            )
+        else:
+            # Strip `is_anchor` when standard HF Trainer is used so model.forward stays clean
+            def _collate_no_anchor(feats: list[dict[str, Any]]) -> dict[str, Any]:
+                batch = pad_sft_batch(feats, pad_token_id=pad_id)
+                batch.pop("is_anchor", None)
+                return batch
+
+            trainer = Trainer(
+                model=model,
+                args=train_args,
+                train_dataset=tok_ds,
+                data_collator=_collate_no_anchor,
+            )
         train_out = trainer.train()
         model.save_pretrained(str(adapter_dir))
         tokenizer.save_pretrained(str(adapter_dir))

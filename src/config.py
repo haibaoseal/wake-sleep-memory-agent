@@ -67,6 +67,7 @@ class GatingConfig(BaseModel):
     filter_consolidated: bool = True
     consolidated_score_penalty: float = 0.15
     uncertainty_fallback_threshold: float = 0.65
+    min_retrieval_score: float = 0.0
     max_context_tokens: int = 2048
 
 
@@ -78,6 +79,9 @@ class LoRAConfig(BaseModel):
         default_factory=lambda: ["q_proj", "k_proj", "v_proj", "o_proj"]
     )
     learning_rate: float = 2.0e-4
+    weight_decay: float = 0.01
+    kl_coef: float = 0.0
+    kl_temperature: float = 1.0
     num_train_epochs: int = 3
     per_device_train_batch_size: int = 4
     gradient_accumulation_steps: int = 4
@@ -88,6 +92,7 @@ class SleepWorkerConfig(BaseModel):
     synthesizer_views_per_memory: int = 3
     replay_ratio: float = 3.0
     anchor_dataset_name: str = "gsm8k_mmlu_anchor"
+    self_distill_anchor_path: str = ""
     lora: LoRAConfig = Field(default_factory=LoRAConfig)
 
 
@@ -101,6 +106,8 @@ class EvalGateConfig(BaseModel):
     bootstrap_resamples: int = 2000
     min_internalization_gain: float = 0.05
     max_general_regression_drop: float = 0.015
+    selective_consolidation: bool = True
+    min_per_memory_consolidation_acc: float = 1.0
     regression_subset_size: int = 500
     regression_eval_path: str = "evals/regression_v1.jsonl"
 

@@ -58,6 +58,7 @@ class PromotionDecision(BaseModel):
     regression_drop_upper_95: float = 0.0
     regression_mcnemar_p: float = 1.0
     promoted_memory_ids: list[str] = Field(default_factory=list)
+    unconsolidated_memory_ids: list[str] = Field(default_factory=list)
     rolled_back: bool = False
 
 
@@ -77,19 +78,20 @@ class ShadowPromoter:
         self._cumulative_mock_drift: float = 0.0
         self.history: list[PromotionDecision] = []
 
-    def _eval_no_context_internalization(
+    def _eval_no_context_internalization_detailed(
         self,
         backend: Any,
         memories: list[MemoryRecord],
         sub_dataset: str = "factconsolidation_sh_6k",
-    ) -> tuple[float, list[int]]:
-        """Evaluate accuracy on HELD-OUT templates with ZERO episodic context injected."""
+    ) -> tuple[float, list[int], dict[str, float]]:
+        """Evaluate zero-retrieval held-out accuracy overall and per memory_id."""
         held_out = self.synthesizer.synthesize_held_out_batch(memories)
         if not held_out:
-            return 0.0, []
+            return 0.0, [], {}
 
         tmpl = self.mab_adapter.get_prompt_template(sub_dataset, "query", "rag")
         per_item: list[int] = []
+        per_mem_hits: dict[str, list[int]] = {}
         for ex in held_out:
             question = ex.input if ex.entity_key.startswith("icl:") else ex.instruction
             prompt = tmpl.format(question=question)
@@ -104,7 +106,23 @@ class ShadowPromoter:
                 or scores.get("exact_match", 0.0) >= 1.0
             )
             per_item.append(hit)
-        return round(sum(per_item) / len(per_item), 4), per_item
+            per_mem_hits.setdefault(ex.source_memory_id, []).append(hit)
+        per_mem_acc = {
+            mid: sum(vals) / len(vals) for mid, vals in per_mem_hits.items() if vals
+        }
+        return round(sum(per_item) / len(per_item), 4), per_item, per_mem_acc
+
+    def _eval_no_context_internalization(
+        self,
+        backend: Any,
+        memories: list[MemoryRecord],
+        sub_dataset: str = "factconsolidation_sh_6k",
+    ) -> tuple[float, list[int]]:
+        """Evaluate accuracy on HELD-OUT templates with ZERO episodic context injected."""
+        acc, per_item, _ = self._eval_no_context_internalization_detailed(
+            backend, memories, sub_dataset=sub_dataset
+        )
+        return acc, per_item
 
     def evaluate_and_promote(
         self,
@@ -141,8 +159,10 @@ class ShadowPromoter:
             if isinstance(shadow_backend, MockLoRABackend):
                 candidate_drift = self._cumulative_mock_drift + candidate.estimated_forgetting_drift
 
-            post_no_ctx, post_int_scores = self._eval_no_context_internalization(
-                shadow_backend, target_memories, sub_dataset=sub_dataset
+            post_no_ctx, post_int_scores, post_per_mem_acc = (
+                self._eval_no_context_internalization_detailed(
+                    shadow_backend, target_memories, sub_dataset=sub_dataset
+                )
             )
             post_gen_res = self.regression_evaluator.evaluate(
                 shadow_backend, simulated_drift=candidate_drift
@@ -174,6 +194,7 @@ class ShadowPromoter:
                 gain_ok = gain > self.config.min_internalization_gain
                 regression_ok = gen_drop < self.config.max_general_regression_drop
 
+            unconsolidated_ids: list[str] = []
             with agent.state_lock:
                 stale_targets = any(
                     (record := agent.db.get_memory(mid)) is None
@@ -192,8 +213,22 @@ class ShadowPromoter:
                             candidate.adapter_path,
                             agent.config.model.base_model_name_or_path,
                         )
+                    if self.config.selective_consolidation and post_per_mem_acc:
+                        eligible_ids = [
+                            mid
+                            for mid in candidate.trained_memory_ids
+                            if post_per_mem_acc.get(mid, 0.0)
+                            >= self.config.min_per_memory_consolidation_acc
+                        ]
+                        unconsolidated_ids = [
+                            mid
+                            for mid in candidate.trained_memory_ids
+                            if mid not in set(eligible_ids)
+                        ]
+                    else:
+                        eligible_ids = list(candidate.trained_memory_ids)
                     promoted_ids = agent.db.mark_consolidated(
-                        candidate.trained_memory_ids,
+                        eligible_ids,
                         cycle=candidate.cycle,
                         reason=f"shadow_gate_promoted:{candidate.version}",
                         adapter=serving_meta,
@@ -251,6 +286,7 @@ class ShadowPromoter:
                 regression_drop_upper_95=reg_boot.drop_upper_95,
                 regression_mcnemar_p=reg_boot.mcnemar_p,
                 promoted_memory_ids=promoted_ids,
+                unconsolidated_memory_ids=unconsolidated_ids,
                 rolled_back=False,
             )
             logger.info("[Cycle %d] PROMOTED %s: %s", candidate.cycle, candidate.version, reason)

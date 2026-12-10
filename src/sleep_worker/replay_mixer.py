@@ -6,12 +6,35 @@ catastrophic forgetting, and `replay_ratio=0.0` (0:1) for no-replay ablation stu
 
 from __future__ import annotations
 
+import json
 import random
+from pathlib import Path
 from typing import Sequence
 
 from pydantic import BaseModel
 
 from src.sleep_worker.data_synthesizer import SFTExample
+
+
+def load_anchor_pool_jsonl(path: str | Path) -> list[tuple[str, str]]:
+    """Load on-policy self-distilled (instruction, output) anchor pairs from JSONL."""
+    p = Path(path)
+    if not p.exists():
+        raise FileNotFoundError(f"Self-distillation anchor dataset not found: {p}")
+    pairs: list[tuple[str, str]] = []
+    for lineno, line in enumerate(p.read_text(encoding="utf-8").splitlines(), start=1):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        row = json.loads(stripped)
+        inst = str(row.get("instruction", "")).strip()
+        out = str(row.get("output", "")).strip()
+        if not inst or not out:
+            raise ValueError(f"Invalid anchor row at {p}:{lineno}")
+        pairs.append((inst, out))
+    if not pairs:
+        raise ValueError(f"Anchor dataset is empty: {p}")
+    return pairs
 
 # Curated general reasoning & knowledge anchor pool (CoT math + factual/MC reasoning;
 # strictly disjoint from evals/regression_v1.jsonl, verified by tests/test_no_leakage.py).
@@ -154,6 +177,20 @@ class ReplayMixer:
         self.replay_ratio = float(replay_ratio)
         self.seed = seed
         self._anchor_pool = list(anchor_pool or BUILTIN_ANCHOR_POOL)
+
+    @classmethod
+    def from_jsonl(
+        cls,
+        jsonl_path: str | Path,
+        replay_ratio: float = 3.0,
+        seed: int = 42,
+    ) -> ReplayMixer:
+        """Construct a ReplayMixer backed by a persisted self-distillation anchor JSONL."""
+        return cls(
+            replay_ratio=replay_ratio,
+            seed=seed,
+            anchor_pool=load_anchor_pool_jsonl(jsonl_path),
+        )
 
     def mix(
         self,

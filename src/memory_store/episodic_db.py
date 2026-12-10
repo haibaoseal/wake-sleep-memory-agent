@@ -576,6 +576,12 @@ class EpisodicMemoryDB:
         offline sleep was training will NOT be overwritten.
         """
         if not memory_ids:
+            if adapter is not None:
+                with self._conn:
+                    self._conn.execute(
+                        "INSERT OR REPLACE INTO serving_adapter VALUES (1, ?, ?, ?, ?)",
+                        (cycle, *adapter),
+                    )
             return []
 
         now = time.time()

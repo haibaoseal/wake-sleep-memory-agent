@@ -544,7 +544,13 @@ class WakeSleepService:
         try:
             self.promoter.regression_evaluator = reg_eval
             sft_examples = self.synthesizer.synthesize_batch(active_mems)
-            mixer = ReplayMixer(replay_ratio=ratio, seed=self.config.project.seed)
+            sd_path = self.config.sleep_worker.self_distill_anchor_path.strip()
+            if sd_path:
+                mixer = ReplayMixer.from_jsonl(
+                    sd_path, replay_ratio=ratio, seed=self.config.project.seed
+                )
+            else:
+                mixer = ReplayMixer(replay_ratio=ratio, seed=self.config.project.seed)
             mixed = mixer.mix(sft_examples, cycle=cycle)
 
             train_result = self.consolidator.consolidate(

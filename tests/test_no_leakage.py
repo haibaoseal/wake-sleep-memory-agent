@@ -81,6 +81,17 @@ def test_regression_v1_size_hash_and_zero_anchor_overlap() -> None:
     reg_hashes = {str(r["text_sha256"]) for r in rows}
     assert len(anchor_hashes & reg_hashes) == 0
 
+    sd_path = Path("evals/self_distill_anchors_qwen05b.jsonl")
+    if sd_path.exists():
+        sd_rows = [
+            json.loads(ln)
+            for ln in sd_path.read_text(encoding="utf-8").splitlines()
+            if ln.strip()
+        ]
+        assert len(sd_rows) >= 100
+        sd_hashes = {str(r["text_sha256"]) for r in sd_rows}
+        assert len(sd_hashes & reg_hashes) == 0
+
 
 def test_paired_bootstrap_and_mcnemar_gate_boundaries() -> None:
     # Strong internalization gain: 0/20 -> 18/20

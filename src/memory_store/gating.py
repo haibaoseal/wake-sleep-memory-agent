@@ -70,6 +70,8 @@ class RetrievalGate:
 
             penalty = self.config.consolidated_score_penalty if is_consolidated else 0.0
             gated_score = max(0.0, raw_score - penalty)
+            if self.config.min_retrieval_score > 0.0 and raw_score < self.config.min_retrieval_score:
+                continue
             gated.append(
                 RetrievedMemory(
                     record=rec,
