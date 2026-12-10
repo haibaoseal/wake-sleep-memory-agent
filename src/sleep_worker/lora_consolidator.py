@@ -403,6 +403,11 @@ class LoRAConsolidator:
 
         import torch.nn.functional as F
 
+        def _select_valid_logits(logits_3d: Any, valid_2d: Any) -> Any:
+            """Gather valid token rows via flat index_select to avoid CUDA 3D bool-mask limits."""
+            flat_idx = valid_2d.reshape(-1).nonzero(as_tuple=False).squeeze(-1)
+            return logits_3d.contiguous().reshape(-1, logits_3d.shape[-1]).index_select(0, flat_idx)
+
         def _chunked_forward_kl(
             stud_sel: Any,
             base_sel: Any,
@@ -461,34 +466,50 @@ class LoRAConsolidator:
                     # 1. Response-only CE on episodic rows (slice valid tokens before float cast)
                     ep_loss = student_logits.new_tensor(0.0, dtype=torch.float32)
                     if ep_mask.any():
-                        ep_labels = shift_labels[ep_mask]
+                        ep_rows = ep_mask.nonzero(as_tuple=False).squeeze(-1)
+                        ep_labels = shift_labels.index_select(0, ep_rows)
                         valid_ep = ep_labels != -100
                         if valid_ep.any():
-                            ep_logits_sel = student_logits[ep_mask, :-1, :][valid_ep].float()
-                            ep_loss = F.cross_entropy(ep_logits_sel, ep_labels[valid_ep])
+                            ep_logits_sel = _select_valid_logits(
+                                student_logits.index_select(0, ep_rows)[:, :-1, :], valid_ep
+                            ).float()
+                            ep_targets = ep_labels.reshape(-1).index_select(
+                                0, valid_ep.reshape(-1).nonzero(as_tuple=False).squeeze(-1)
+                            )
+                            ep_loss = F.cross_entropy(ep_logits_sel, ep_targets)
 
                     # 2. Exact chunked forward KL(p_base || p_lora) using in-place disable_adapter()
                     kl_loss = student_logits.new_tensor(0.0, dtype=torch.float32)
                     if kl_coef > 0.0 and hasattr(mdl, "disable_adapter"):
                         if anchor_mask.any():
-                            a_valid = shift_attn[anchor_mask]
+                            a_rows = anchor_mask.nonzero(as_tuple=False).squeeze(-1)
+                            a_valid = shift_attn.index_select(0, a_rows)
                             if a_valid.any():
                                 with torch.no_grad(), mdl.disable_adapter():
-                                    base_a_logits = mdl(
-                                        input_ids=input_ids[anchor_mask],
-                                        attention_mask=attn[anchor_mask],
-                                    ).logits[:, :-1, :][a_valid]
-                                stud_a_logits = student_logits[anchor_mask, :-1, :][a_valid]
+                                    base_a_raw = mdl(
+                                        input_ids=input_ids.index_select(0, a_rows),
+                                        attention_mask=attn.index_select(0, a_rows),
+                                    ).logits[:, :-1, :]
+                                    base_a_logits = _select_valid_logits(base_a_raw, a_valid)
+                                stud_a_logits = _select_valid_logits(
+                                    student_logits.index_select(0, a_rows)[:, :-1, :], a_valid
+                                )
                                 kl_loss = _chunked_forward_kl(stud_a_logits, base_a_logits, kl_temp)
                         elif ep_mask.any():
-                            p_valid = (shift_labels[ep_mask] == -100) & shift_attn[ep_mask]
+                            ep_rows = ep_mask.nonzero(as_tuple=False).squeeze(-1)
+                            p_valid = (shift_labels.index_select(0, ep_rows) == -100) & (
+                                shift_attn.index_select(0, ep_rows)
+                            )
                             if p_valid.any():
                                 with torch.no_grad(), mdl.disable_adapter():
-                                    base_p_logits = mdl(
-                                        input_ids=input_ids[ep_mask],
-                                        attention_mask=attn[ep_mask],
-                                    ).logits[:, :-1, :][p_valid]
-                                stud_p_logits = student_logits[ep_mask, :-1, :][p_valid]
+                                    base_p_raw = mdl(
+                                        input_ids=input_ids.index_select(0, ep_rows),
+                                        attention_mask=attn.index_select(0, ep_rows),
+                                    ).logits[:, :-1, :]
+                                    base_p_logits = _select_valid_logits(base_p_raw, p_valid)
+                                stud_p_logits = _select_valid_logits(
+                                    student_logits.index_select(0, ep_rows)[:, :-1, :], p_valid
+                                )
                                 kl_loss = 0.25 * _chunked_forward_kl(
                                     stud_p_logits, base_p_logits, kl_temp
                                 )
@@ -547,7 +568,10 @@ class LoRAConsolidator:
                     shift_labels = labels[:, 1:]
                     valid = shift_labels != -100
                     if valid.any():
-                        loss = F.cross_entropy(shift_logits[valid].float(), shift_labels[valid])
+                        flat_idx = valid.reshape(-1).nonzero(as_tuple=False).squeeze(-1)
+                        sel_logits = _select_valid_logits(shift_logits, valid).float()
+                        sel_labels = shift_labels.reshape(-1).index_select(0, flat_idx)
+                        loss = F.cross_entropy(sel_logits, sel_labels)
                     else:
                         loss = outputs.logits.new_tensor(0.0, dtype=torch.float32)
                     return (loss, outputs) if return_outputs else loss
