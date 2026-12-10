@@ -146,7 +146,8 @@ class LoRAConsolidator:
         run_mode: Literal["mock", "peft"] = mode or (
             "peft" if self.model_config.backend == "hf" else "mock"
         )
-        version = f"lora_cycle_{cycle}_r{mixed_report.configured_replay_ratio:g}"
+        ratio_tag = f"{mixed_report.configured_replay_ratio:g}".replace(".", "p")
+        version = f"lora_cycle_{cycle}_r{ratio_tag}"
         adapter_dir = Path(self.lora_config.output_dir) / version
         adapter_dir.mkdir(parents=True, exist_ok=True)
 

@@ -152,3 +152,20 @@ def test_top1_consolidated_suppression_without_score_cutoff(tmp_path: Path) -> N
         assert "ap-southeast-1" in hits_orion_v2[0].record.content
     finally:
         agent.db.close()
+
+
+def test_fractional_replay_ratio_version_has_no_dot(tmp_path: Path) -> None:
+    """PEFT nn.ModuleDict forbids '.' in adapter names; fractional ratios must sanitize cleanly."""
+    cfg = AppConfig()
+    cfg.sleep_worker.lora.output_dir = str(tmp_path / "adapters")
+    ep = [
+        SFTExample(
+            instruction="Q", output="A", source_memory_id="m1", entity_key="k", is_anchor=False
+        )
+    ]
+    mixed = ReplayMixer(replay_ratio=0.5, seed=42).mix(ep, cycle=1)
+    res = LoRAConsolidator(cfg.sleep_worker.lora, cfg.model).consolidate(
+        [], mixed, cycle=1, mode="mock"
+    )
+    assert "." not in res.version
+    assert res.version == "lora_cycle_1_r0p5"
