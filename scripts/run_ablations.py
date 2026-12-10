@@ -297,9 +297,22 @@ def run_a2_replay_ratio(
     seeds: list[int],
     out_dir: Path,
     reg_items: int = 500,
+    only_keys: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Evaluate 0:1 / 1:1 / 1:3 / 1:5 replay ratios across 5 cycles on full 500-item GSM8K+MMLU."""
-    ratios = [0.0, 1.0, 3.0, 5.0]
+    """Evaluate 0:1 / 0:1_kl_l2 / 1:1 / 1:3 / 1:5 across 5 cycles on full 500-item GSM8K+MMLU."""
+    arms = [
+        ("0:1", 0.0, 0.0, 0.0),
+        ("0:1_kl_l2", 0.0, 5.0, 0.5),
+        ("1:1", 1.0, 5.0, 0.5),
+        ("1:3", 3.0, 5.0, 0.5),
+        ("1:5", 5.0, 5.0, 0.5),
+    ]
+    out_path = out_dir / "a2_replay_ratio.json"
+    existing_results: dict[str, Any] = {}
+    if only_keys and out_path.exists():
+        prev = json.loads(out_path.read_text(encoding="utf-8"))
+        existing_results = dict(prev.get("results", {}))
+
     reg_eval = RegressionEvaluator.from_jsonl("evals/regression_v1.jsonl", max_items=reg_items)
     base_res = reg_eval.evaluate(gen.backend)
     base_reg = base_res.overall_accuracy
@@ -313,8 +326,12 @@ def run_a2_replay_ratio(
     ]
 
     results_by_ratio: dict[str, Any] = {}
-    for ratio in ratios:
-        key = f"{int(ratio)}:1" if ratio == 0 else f"1:{int(ratio)}"
+    selected_keys = set(only_keys) if only_keys else {a[0] for a in arms}
+    for key, ratio, kl_coef, l2_coef in arms:
+        if key not in selected_keys:
+            if key in existing_results:
+                results_by_ratio[key] = existing_results[key]
+            continue
         seed_drops: list[float] = []
         seed_final_reg: list[float] = []
         seed_held_out_int: list[float] = []
@@ -327,8 +344,8 @@ def run_a2_replay_ratio(
             arm_cfg.sleep_worker.lora.num_train_epochs = 4
             arm_cfg.sleep_worker.lora.per_device_train_batch_size = 2
             arm_cfg.sleep_worker.lora.gradient_accumulation_steps = 2
-            arm_cfg.sleep_worker.lora.kl_coef = 5.0 if ratio > 0.0 else 0.0
-            arm_cfg.sleep_worker.lora.lora_l2_coef = 0.5 if ratio > 0.0 else 0.0
+            arm_cfg.sleep_worker.lora.kl_coef = kl_coef
+            arm_cfg.sleep_worker.lora.lora_l2_coef = l2_coef
             arm_cfg.sleep_worker.lora.seed = seed
             ws = WakeSleepMemoryAgent(config=arm_cfg, backend=gen.backend)
             prev_adapter: str | None = None
@@ -362,7 +379,7 @@ def run_a2_replay_ratio(
                     shadow = gen.backend.for_evaluation()
                     try:
                         assert prev_adapter is not None
-                        shadow.hot_swap_lora(f"final_r{int(ratio)}_s{seed}", prev_adapter)
+                        shadow.hot_swap_lora(f"final_{key.replace(':', '_')}_s{seed}", prev_adapter)
                         final_reg = reg_eval.evaluate(shadow).overall_accuracy
                         drop_pct = round((base_reg - final_reg) * 100.0, 2)
                         seed_drops.append(drop_pct)
@@ -386,6 +403,8 @@ def run_a2_replay_ratio(
 
         results_by_ratio[key] = {
             "replay_ratio": ratio,
+            "kl_coef": kl_coef,
+            "lora_l2_coef": l2_coef,
             "baseline_general_acc_pct": round(base_reg * 100.0, 2),
             "final_general_acc_pct": _mean_std(seed_final_reg),
             "general_forgetting_drop_pct": _mean_std(seed_drops),
@@ -403,12 +422,11 @@ def run_a2_replay_ratio(
         "precision": "4bit_nf4" if cfg.model.load_in_4bit else "bf16",
         "regression_source": "evals/regression_v1.jsonl",
         "regression_eval_items": reg_items,
-        "anchor_regime": "self_distill_anchors_qwen05b + base_kl_coef=5.0 + lora_l2_coef=0.5 (0:1 uses kl=0.0, l2=0.0)",
+        "anchor_regime": "self_distill_anchors_qwen05b + base_kl_coef=5.0 + lora_l2_coef=0.5 (includes unconfounded 0:1_kl_l2 reg-only control alongside unregularized 0:1)",
         "baseline_gsm8k_acc_pct": round(base_res.gsm8k_accuracy * 100.0, 2),
         "baseline_mmlu_acc_pct": round(base_res.mmlu_accuracy * 100.0, 2),
         "results": results_by_ratio,
     }
-    out_path = out_dir / "a2_replay_ratio.json"
     out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"[A2] Saved {out_path}")
     return report
@@ -899,13 +917,282 @@ def run_a7_self_distill_kl(
     return report
 
 
+# ---------------------------------------------------------------------------
+# A8: Merged-Weight Serving TTFT (`merge_and_unload`) & Retrieval-Budgeted Composite Queries
+# ---------------------------------------------------------------------------
+
+def run_a8_merged_lora_and_budget(
+    cfg: AppConfig,
+    gen: LocalHFGenerator,
+    seeds: list[int],
+    out_dir: Path,
+) -> dict[str, Any]:
+    """Evaluate (1) same-session merged vs unmerged PEFT TTFT on 6 consolidated core facts, and
+    (2) strict top_k=1 retrieval-budgeted 2-fact composite queries (1 consolidated + 1 active fact).
+    """
+    adapter = MABAdapter(cfg.project.third_party_mab_dir)
+    tmpl = adapter.get_prompt_template("factconsolidation_sh_6k", "query", "rag")
+    sd_anchor_path = Path("evals/self_distill_anchors_qwen05b.jsonl")
+
+    core_specs = [
+        ("Orion Lab", "deployment region", "eu-central-1", "backup region", "us-west-2", "ap-northeast-1"),
+        ("VaultDB", "storage engine", "PebbleDB", "replication factor", "2 copies", "5 copies"),
+        ("Gateway Alpha", "default timeout", "120 seconds", "retry limit", "2 attempts", "7 attempts"),
+        ("Nova OS", "release manager", "Daniel Cho", "target kernel", "Linux 5.15", "Linux 6.12"),
+        ("Atlas Index", "primary language", "Rust", "shard count", "16 shards", "64 shards"),
+        ("Helios Grid", "caching layer", "Dragonfly", "eviction policy", "FIFO", "TinyLFU"),
+    ]
+    core_facts = [
+        f"{i + 1}. The {c_attr} of {svc} is {c_val}."
+        for i, (svc, c_attr, c_val, _, _, _) in enumerate(core_specs)
+    ]
+    active_v1 = [
+        f"{i + 7}. The {a_attr} of {svc} is {a_old}."
+        for i, (svc, _, _, a_attr, a_old, _) in enumerate(core_specs)
+    ]
+    active_v2 = [
+        f"{i + 13}. The {a_attr} of {svc} is {a_new}."
+        for i, (svc, _, _, a_attr, _, a_new) in enumerate(core_specs)
+    ]
+
+    # Held-out single-fact queries (18 queries = 3 distinct phrasings x 6 core facts)
+    single_qa: list[tuple[str, str]] = []
+    for svc, c_attr, c_val, _, _, _ in core_specs:
+        single_qa.extend(
+            [
+                (f"What is the {c_attr} of {svc}?", c_val),
+                (f"Please state the current {c_attr} configured for {svc}.", c_val),
+                (f"Which value is set for the {c_attr} of {svc}?", c_val),
+            ]
+        )
+
+    # Held-out 2-fact composite queries (18 queries = 3 phrasings x 6 service pairs)
+    composite_qa: list[tuple[str, str, str]] = []
+    for svc, c_attr, c_val, a_attr, _, a_new in core_specs:
+        composite_qa.extend(
+            [
+                (f"For {svc}, state both its {c_attr} and its {a_attr}.", c_val, a_new),
+                (f"List the {c_attr} and the latest {a_attr} of {svc}.", c_val, a_new),
+                (f"What are the {c_attr} and {a_attr} for {svc}?", c_val, a_new),
+            ]
+        )
+
+    # Warm up GPU clocks once before same-session timing
+    for _ in range(3):
+        gen.backend.generate("Warmup: reply OK.", max_new_tokens=8)
+
+    single_arms = [
+        "Retrieval + StateMachine (No LoRA)",
+        "LoRA Unmerged PEFT (Zero-Retrieval)",
+        "LoRA Merged via merge_and_unload (Zero-Retrieval)",
+    ]
+    single_acc: dict[str, list[float]] = {k: [] for k in single_arms}
+    single_ttft: dict[str, list[float]] = {k: [] for k in single_arms}
+    single_toks: dict[str, list[float]] = {k: [] for k in single_arms}
+
+    comp_arms = [
+        "Pure RAG (top_k=1)",
+        "Retrieval + StateMachine (No LoRA, top_k=1)",
+        "Merged LoRA + Retrieval (Wake-Sleep, top_k=1)",
+        "Retrieval + StateMachine (No LoRA, top_k=3 Reference)",
+    ]
+    comp_both: dict[str, list[float]] = {k: [] for k in comp_arms}
+    comp_recall: dict[str, list[float]] = {k: [] for k in comp_arms}
+    comp_ttft: dict[str, list[float]] = {k: [] for k in comp_arms}
+    comp_toks: dict[str, list[float]] = {k: [] for k in comp_arms}
+
+    def _eval_single(agent: Any) -> tuple[float, float, float]:
+        hits = 0
+        ttfts: list[float] = []
+        toks: list[int] = []
+        for idx, (q, ans) in enumerate(single_qa):
+            resp = agent.query(q, tmpl, context_id=0, query_id=idx)
+            sc, _ = adapter.score_prediction(resp, [ans], "factconsolidation_sh_6k")
+            hits += int(sc.get("substring_exact_match", 0.0) >= 1.0)
+            ttfts.append(resp.ttft_ms)
+            toks.append(resp.input_len)
+        return 100.0 * hits / len(single_qa), statistics.mean(ttfts), statistics.mean(toks)
+
+    def _eval_composite(agent: Any) -> tuple[float, float, float, float]:
+        both_hits = 0
+        recalls: list[float] = []
+        ttfts: list[float] = []
+        toks: list[int] = []
+        for idx, (q, ans_core, ans_act) in enumerate(composite_qa):
+            resp = agent.query(q, tmpl, context_id=0, query_id=idx)
+            sc_c, _ = adapter.score_prediction(resp, [ans_core], "factconsolidation_sh_6k")
+            sc_a, _ = adapter.score_prediction(resp, [ans_act], "factconsolidation_sh_6k")
+            hc = int(sc_c.get("substring_exact_match", 0.0) >= 1.0)
+            ha = int(sc_a.get("substring_exact_match", 0.0) >= 1.0)
+            both_hits += int(hc and ha)
+            recalls.append(0.5 * (hc + ha))
+            ttfts.append(resp.ttft_ms)
+            toks.append(resp.input_len)
+        return (
+            100.0 * both_hits / len(composite_qa),
+            100.0 * statistics.mean(recalls),
+            statistics.mean(ttfts),
+            statistics.mean(toks),
+        )
+
+    for seed in seeds:
+        arm_cfg = cfg.model_copy(deep=True)
+        arm_cfg.memory_store.sqlite_path = ":memory:"
+        arm_cfg.memory_store.qdrant_mode = "memory"
+        arm_cfg.project.seed = seed
+        arm_cfg.model.max_new_tokens = 48
+        arm_cfg.sleep_worker.lora.num_train_epochs = 10
+        arm_cfg.sleep_worker.lora.learning_rate = 2e-4
+        arm_cfg.sleep_worker.lora.kl_coef = 5.0
+        arm_cfg.sleep_worker.lora.lora_l2_coef = 0.1
+        arm_cfg.sleep_worker.lora.per_device_train_batch_size = 2
+        arm_cfg.sleep_worker.lora.gradient_accumulation_steps = 2
+        arm_cfg.sleep_worker.lora.seed = seed
+
+        # Train LoRA on the 6 stable core facts with self-distilled KL + light L2-SP
+        ws_train = WakeSleepMemoryAgent(config=arm_cfg, backend=gen.backend)
+        try:
+            ws_train.memorize("\n".join(core_facts), chunk_idx=0)
+            core_mems = ws_train.db.list_memories(status=MemoryStatus.ACTIVE)
+
+            # Part 1A: Retrieval + StateMachine (No LoRA) on 6 core facts (same GPU session)
+            a, t, k = _eval_single(ws_train)
+            single_acc["Retrieval + StateMachine (No LoRA)"].append(a)
+            single_ttft["Retrieval + StateMachine (No LoRA)"].append(t)
+            single_toks["Retrieval + StateMachine (No LoRA)"].append(k)
+
+            with tempfile.TemporaryDirectory() as tmpd:
+                arm_cfg.sleep_worker.lora.output_dir = tmpd
+                synth = DataSynthesizer(views_per_memory=3)
+                mixer = ReplayMixer.from_jsonl(sd_anchor_path, replay_ratio=2.0, seed=seed)
+                mixed = mixer.mix(synth.synthesize_batch(core_mems), cycle=1)
+                consolidator = LoRAConsolidator(arm_cfg.sleep_worker.lora, arm_cfg.model)
+                res = consolidator.consolidate(core_mems, mixed, cycle=1, mode="peft", seed=seed)
+
+                # Load candidate onto independent BF16 serving copy
+                shadow = gen.backend.for_evaluation()
+                try:
+                    shadow.hot_swap_lora(res.version, res.adapter_path)
+
+                    # Part 1B: Unmerged PEFT LoRA (zero retrieval)
+                    ws_train.db.mark_consolidated([m.memory_id for m in core_mems], cycle=1)
+                    ws_unmerged = WakeSleepMemoryAgent(config=arm_cfg, db=ws_train.db, backend=shadow)
+                    ws_unmerged.gate.config.uncertainty_fallback_threshold = -1.0
+                    a, t, k = _eval_single(ws_unmerged)
+                    single_acc["LoRA Unmerged PEFT (Zero-Retrieval)"].append(a)
+                    single_ttft["LoRA Unmerged PEFT (Zero-Retrieval)"].append(t)
+                    single_toks["LoRA Unmerged PEFT (Zero-Retrieval)"].append(k)
+
+                    # Part 1C: Merged LoRA via merge_and_unload() (zero PEFT hooks, zero retrieval)
+                    merged_ok = shadow.merge_adapter_for_inference()
+                    assert merged_ok, "merge_adapter_for_inference() must succeed on BF16 serving model"
+                    ws_merged = WakeSleepMemoryAgent(config=arm_cfg, db=ws_train.db, backend=shadow)
+                    ws_merged.gate.config.uncertainty_fallback_threshold = -1.0
+                    a, t, k = _eval_single(ws_merged)
+                    single_acc["LoRA Merged via merge_and_unload (Zero-Retrieval)"].append(a)
+                    single_ttft["LoRA Merged via merge_and_unload (Zero-Retrieval)"].append(t)
+                    single_toks["LoRA Merged via merge_and_unload (Zero-Retrieval)"].append(k)
+
+                    # Part 2: 2-Fact Composite Queries under strict top_k=1 retrieval budget
+                    # Wake updates arrive AFTER core consolidation (active_v1 -> overridden by active_v2)
+                    # 2A: Pure RAG (top_k=1)
+                    rag1 = PureRAGBaselineAgent(gen, top_k=1)
+                    rag1.memorize("\n".join(core_facts), 0)
+                    rag1.memorize("\n".join(active_v1), 1)
+                    rag1.memorize("\n".join(active_v2), 2)
+                    b, r, t, k = _eval_composite(rag1)
+                    comp_both["Pure RAG (top_k=1)"].append(b)
+                    comp_recall["Pure RAG (top_k=1)"].append(r)
+                    comp_ttft["Pure RAG (top_k=1)"].append(t)
+                    comp_toks["Pure RAG (top_k=1)"].append(k)
+
+                    # 2B: Retrieval + StateMachine (No LoRA, top_k=1) & (top_k=3 reference)
+                    cfg_k1 = arm_cfg.model_copy(deep=True)
+                    cfg_k1.memory_store.top_k = 1
+                    ws_ret1 = WakeSleepMemoryAgent(config=cfg_k1, backend=gen.backend)
+                    try:
+                        ws_ret1.memorize("\n".join(core_facts), 0)
+                        ws_ret1.memorize("\n".join(active_v1), 1)
+                        ws_ret1.memorize("\n".join(active_v2), 2)
+                        b, r, t, k = _eval_composite(ws_ret1)
+                        comp_both["Retrieval + StateMachine (No LoRA, top_k=1)"].append(b)
+                        comp_recall["Retrieval + StateMachine (No LoRA, top_k=1)"].append(r)
+                        comp_ttft["Retrieval + StateMachine (No LoRA, top_k=1)"].append(t)
+                        comp_toks["Retrieval + StateMachine (No LoRA, top_k=1)"].append(k)
+
+                        ws_ret1.config.memory_store.top_k = 3
+                        b, r, t, k = _eval_composite(ws_ret1)
+                        comp_both["Retrieval + StateMachine (No LoRA, top_k=3 Reference)"].append(b)
+                        comp_recall["Retrieval + StateMachine (No LoRA, top_k=3 Reference)"].append(r)
+                        comp_ttft["Retrieval + StateMachine (No LoRA, top_k=3 Reference)"].append(t)
+                        comp_toks["Retrieval + StateMachine (No LoRA, top_k=3 Reference)"].append(k)
+                    finally:
+                        ws_ret1.db.close()
+
+                    # 2C: Merged LoRA + Retrieval (Wake-Sleep, top_k=1)
+                    # Core facts are CONSOLIDATED in merged LoRA; fresh active updates occupy top_k=1 slot!
+                    ws_train.memorize("\n".join(active_v1), 1)
+                    ws_train.memorize("\n".join(active_v2), 2)
+                    cfg_ws1 = arm_cfg.model_copy(deep=True)
+                    cfg_ws1.memory_store.top_k = 1
+                    ws_full1 = WakeSleepMemoryAgent(config=cfg_ws1, db=ws_train.db, backend=shadow)
+                    ws_full1.gate.config.uncertainty_fallback_threshold = 0.65
+                    b, r, t, k = _eval_composite(ws_full1)
+                    comp_both["Merged LoRA + Retrieval (Wake-Sleep, top_k=1)"].append(b)
+                    comp_recall["Merged LoRA + Retrieval (Wake-Sleep, top_k=1)"].append(r)
+                    comp_ttft["Merged LoRA + Retrieval (Wake-Sleep, top_k=1)"].append(t)
+                    comp_toks["Merged LoRA + Retrieval (Wake-Sleep, top_k=1)"].append(k)
+                finally:
+                    if hasattr(shadow, "cleanup"):
+                        shadow.cleanup()
+        finally:
+            ws_train.db.close()
+
+    report = {
+        "experiment": "A8_merged_lora_and_budget",
+        "git_commit": get_git_commit(),
+        "seeds": seeds,
+        "simulated": False,
+        "model": cfg.model.base_model_name_or_path,
+        "precision": "4bit_nf4" if cfg.model.load_in_4bit else "bf16",
+        "num_core_facts": len(core_specs),
+        "num_single_queries": len(single_qa),
+        "num_composite_queries": len(composite_qa),
+        "same_session_single_fact": {
+            arm: {
+                "accuracy_pct": _mean_std(single_acc[arm]),
+                "ttft_ms": _mean_std(single_ttft[arm]),
+                "prompt_tokens": _mean_std(single_toks[arm]),
+                "per_seed_accuracy": [round(x, 2) for x in single_acc[arm]],
+                "per_seed_ttft_ms": [round(x, 2) for x in single_ttft[arm]],
+            }
+            for arm in single_arms
+        },
+        "budget_constrained_composite": {
+            arm: {
+                "both_facts_em_pct": _mean_std(comp_both[arm]),
+                "per_fact_recall_pct": _mean_std(comp_recall[arm]),
+                "ttft_ms": _mean_std(comp_ttft[arm]),
+                "prompt_tokens": _mean_std(comp_toks[arm]),
+                "per_seed_both_em": [round(x, 2) for x in comp_both[arm]],
+            }
+            for arm in comp_arms
+        },
+    }
+    out_path = out_dir / "a8_merged_lora_and_budget.json"
+    out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"[A8] Saved {out_path}")
+    return report
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="configs/local-qwen.yaml")
     parser.add_argument("--output-dir", type=Path, default=Path("reports/ablation"))
     parser.add_argument("--seeds", type=int, nargs="+", default=[42, 1337, 2026])
-    parser.add_argument("--only", nargs="*", default=["a1", "a2", "a34", "a5", "a6", "a7"])
+    parser.add_argument("--only", nargs="*", default=["a1", "a2", "a34", "a5", "a6", "a7", "a8"])
     parser.add_argument("--reg-items", type=int, default=500)
+    parser.add_argument("--a2-only-keys", nargs="*", default=None)
     args = parser.parse_args()
 
     cfg = load_config(args.config)
@@ -921,7 +1208,14 @@ def main() -> None:
         if step == "a1":
             run_a1_memory_source(cfg, gen, args.seeds, args.output_dir)
         elif step == "a2":
-            run_a2_replay_ratio(cfg, gen, args.seeds, args.output_dir, reg_items=args.reg_items)
+            run_a2_replay_ratio(
+                cfg,
+                gen,
+                args.seeds,
+                args.output_dir,
+                reg_items=args.reg_items,
+                only_keys=args.a2_only_keys,
+            )
         elif step == "a34":
             run_a3_and_a4_free_text(cfg, gen, args.seeds, args.output_dir)
         elif step == "a5":
@@ -930,6 +1224,8 @@ def main() -> None:
             run_a6_gate_effectiveness(cfg, gen, args.seeds, args.output_dir, reg_items=args.reg_items)
         elif step == "a7":
             run_a7_self_distill_kl(cfg, gen, args.seeds, args.output_dir, reg_items=args.reg_items)
+        elif step == "a8":
+            run_a8_merged_lora_and_budget(cfg, gen, args.seeds, args.output_dir)
 
     print(f"All selected ablations completed in {time.perf_counter() - t0:.1f}s")
 

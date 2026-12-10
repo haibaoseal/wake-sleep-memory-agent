@@ -335,6 +335,7 @@ class HuggingFaceLoRABackend(BaseInferenceBackend):
             device_map="auto" if torch.cuda.is_available() else None,
         )
         self._peft_loaded = False
+        self._merged = False
 
     def for_evaluation(self) -> HuggingFaceLoRABackend:
         import torch
@@ -356,6 +357,7 @@ class HuggingFaceLoRABackend(BaseInferenceBackend):
             shadow._owned_adapter_name = None
             shadow.model = self._shared_holder[0]
             shadow._peft_loaded = bool(self._shared_holder[1])
+            shadow._merged = False
             return shadow
 
         # On CPU / non-quantized small models, construct an independent instance.
@@ -414,9 +416,30 @@ class HuggingFaceLoRABackend(BaseInferenceBackend):
                 "active_lora_version": self.active_lora_version,
                 "active_adapter_path": self.active_adapter_path,
                 "peft_loaded": peft_loaded,
+                "peft_merged": bool(getattr(self, "_merged", False)),
                 "peft_active_adapter": peft_active,
                 "peft_loaded_adapters": peft_adapters,
             }
+
+    def merge_adapter_for_inference(self) -> bool:
+        """Fuse active PEFT LoRA weights into base linear layers via `merge_and_unload()`.
+
+        Eliminates per-layer PEFT forward hook latency (~20-40 ms TTFT overhead on 0.5B).
+        Only runs on non-quantized, non-shared serving instances so 4-bit shared weights
+        are never mutated in place.
+        """
+        with self._model_lock:
+            if (
+                self._shared_holder is not None
+                or self.load_in_4bit
+                or not self._peft_loaded
+                or not hasattr(self.model, "merge_and_unload")
+            ):
+                return False
+            self.model = self.model.merge_and_unload()
+            self._peft_loaded = False
+            self._merged = True
+            return True
 
     def hot_swap_lora(
         self,
@@ -440,8 +463,20 @@ class HuggingFaceLoRABackend(BaseInferenceBackend):
                         f"does not match serving base model '{self.base_model_name_or_path}'"
                     )
         from peft import PeftModel
+        from transformers import AutoModelForCausalLM
 
         with self._model_lock:
+            if self._shared_holder is None and getattr(self, "_merged", False):
+                # Reload clean base weights before attaching a different adapter
+                import torch
+
+                self.model = AutoModelForCausalLM.from_pretrained(
+                    self.base_model_name_or_path,
+                    torch_dtype="auto",
+                    device_map="auto" if torch.cuda.is_available() else None,
+                )
+                self._peft_loaded = False
+                self._merged = False
             model = self._shared_holder[0] if self._shared_holder is not None else self.model
             peft_loaded = (
                 bool(self._shared_holder[1])

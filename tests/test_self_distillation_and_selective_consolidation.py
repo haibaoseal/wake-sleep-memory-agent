@@ -169,3 +169,53 @@ def test_fractional_replay_ratio_version_has_no_dot(tmp_path: Path) -> None:
     )
     assert "." not in res.version
     assert res.version == "lora_cycle_1_r0p5"
+
+
+def test_merge_adapter_for_inference_guard_and_state() -> None:
+    """merge_adapter_for_inference() fuses BF16 unshared PEFT models and safely skips 4-bit/shared."""
+    from threading import RLock
+
+    from src.wake_engine.agent import HuggingFaceLoRABackend
+
+    class _FakeMergedModel:
+        pass
+
+    class _FakePeftModel:
+        active_adapter = "lora_v1"
+        peft_config = {"lora_v1": object()}
+
+        def merge_and_unload(self) -> _FakeMergedModel:
+            return _FakeMergedModel()
+
+    backend = HuggingFaceLoRABackend.__new__(HuggingFaceLoRABackend)
+    backend.base_model_name_or_path = "fake/base"
+    backend.load_in_4bit = False
+    backend.active_lora_version = "lora_v1"
+    backend.active_adapter_path = "/tmp/lora_v1"
+    backend._model_lock = RLock()
+    backend._shared_holder = None
+    backend._owned_adapter_name = None
+    backend.model = _FakePeftModel()
+    backend._peft_loaded = True
+    backend._merged = False
+
+    assert backend.merge_adapter_for_inference() is True
+    assert isinstance(backend.model, _FakeMergedModel)
+    info = backend.get_loaded_adapter_info()
+    assert info["peft_merged"] is True
+    assert info["peft_loaded"] is False
+    assert info["active_lora_version"] == "lora_v1"
+
+    # Shared 4-bit backend must refuse in-place merge
+    backend_4bit = HuggingFaceLoRABackend.__new__(HuggingFaceLoRABackend)
+    backend_4bit.base_model_name_or_path = "fake/base"
+    backend_4bit.load_in_4bit = True
+    backend_4bit.active_lora_version = "lora_v1"
+    backend_4bit.active_adapter_path = "/tmp/lora_v1"
+    backend_4bit._model_lock = RLock()
+    backend_4bit._shared_holder = [_FakePeftModel(), True]
+    backend_4bit._owned_adapter_name = "lora_v1"
+    backend_4bit.model = backend_4bit._shared_holder[0]
+    backend_4bit._peft_loaded = True
+    backend_4bit._merged = False
+    assert backend_4bit.merge_adapter_for_inference() is False

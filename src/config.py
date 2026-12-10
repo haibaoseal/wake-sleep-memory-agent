@@ -46,6 +46,7 @@ class ModelConfig(BaseModel):
     api_base_url: str = "http://localhost:8000/v1"
     api_key_env: str = "OPENAI_API_KEY"
     load_in_4bit: bool = True
+    merge_adapter_for_inference: bool = False
     max_new_tokens: int = 64
     temperature: float = 0.0
     context_window_limit: int = 8192
