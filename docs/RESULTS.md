@@ -19,26 +19,26 @@
 
 ## 2. Ablation A1 — Memory Source Attribution (3 Seeds)
 
-Source: `reports/ablation/a1_memory_source.json` · Model: `F:/WakeSleep/models/Qwen2.5-0.5B-Instruct` (`bf16`) · Seeds: `[42, 1337, 2026]`
+Source: `reports/ablation/a1_memory_source.json` · Model: `F:/WakeSleep/models/Qwen2.5-0.5B-Instruct` (`bf16`) · Seeds: `[42, 1337, 2026]` · Selective verified consolidated/seed: `[6, 20, 2]` / `105`
 
 | Arm | Accuracy (% mean ± std) | Prompt Tokens (mean ± std) | TTFT ms (mean ± std) |
 |---|---:|---:|---:|
-| Long-Context | 46.67 ± 0.00 | 3373.60 ± 0.00 | 100.11 ± 0.78 |
-| Pure RAG | 0.00 ± 0.00 | 212.07 ± 0.00 | 23.47 ± 0.45 |
-| Retrieval + StateMachine (No LoRA) | 94.29 ± 0.00 | 225.86 ± 0.00 | 23.62 ± 0.59 |
-| LoRA-only (No Retrieval) | 33.65 ± 5.82 | 161.60 ± 0.00 | 41.99 ± 0.18 |
-| Retrieval + LoRA (Full Wake-Sleep) | 33.65 ± 5.82 | 161.60 ± 0.00 | 41.48 ± 0.54 |
+| Long-Context | 46.67 ± 0.00 | 3373.60 ± 0.00 | 102.09 ± 3.35 |
+| Pure RAG | 0.00 ± 0.00 | 212.07 ± 0.00 | 60.74 ± 2.90 |
+| Retrieval + StateMachine (No LoRA) | 94.29 ± 0.00 | 225.86 ± 0.00 | 63.99 ± 2.46 |
+| LoRA-only (No Retrieval) | 25.40 ± 3.85 | 161.60 ± 0.00 | 94.50 ± 40.63 |
+| Retrieval + LoRA (Full Wake-Sleep) | 88.89 ± 7.02 | 219.66 ± 6.35 | 106.05 ± 20.35 |
 
 ## 3. Ablation A2 — Anchor Replay Ratio Across 5 Cycles (3 Seeds)
 
-Source: `reports/ablation/a2_replay_ratio.json` · Regression Set: `evals/regression_v1.jsonl` (n=500)
+Source: `reports/ablation/a2_replay_ratio.json` · Regression Set: `evals/regression_v1.jsonl` (n=500) · Regime: `self_distill_anchors_qwen05b + base_kl_coef=5.0 + lora_l2_coef=0.5 (0:1 uses kl=0.0, l2=0.0)`
 
 | Replay Ratio | Baseline General Acc (%) | Final General Acc (% mean ± std) | Forgetting Drop (% mean ± std) | Held-Out Internalization (% mean ± std) |
 |---|---:|---:|---:|---:|
-| `0:1` | 41.40 | 36.27 ± 1.17 | 5.13 ± 1.17 | 0.00 ± 0.00 |
-| `1:1` | 41.40 | 26.20 ± 1.71 | 15.20 ± 1.71 | 0.00 ± 0.00 |
-| `1:3` | 41.40 | 24.40 ± 1.00 | 17.00 ± 1.00 | 7.41 ± 8.49 |
-| `1:5` | 41.40 | 23.67 ± 1.72 | 17.73 ± 1.72 | 9.26 ± 8.49 |
+| `0:1` | 41.40 | 37.07 ± 0.12 | 4.33 ± 0.12 | 0.00 ± 0.00 |
+| `1:1` | 41.40 | 40.67 ± 0.61 | 0.73 ± 0.61 | 5.56 ± 0.00 |
+| `1:3` | 41.40 | 40.73 ± 0.31 | 0.67 ± 0.31 | 3.70 ± 6.41 |
+| `1:5` | 41.40 | 41.47 ± 0.64 | -0.07 ± 0.64 | 1.85 ± 3.21 |
 
 ## 4. Ablations A3 & A4 — Fact Extraction & 105-Item Bilingual Free-Text Conflicts (3 Seeds)
 
@@ -63,22 +63,22 @@ Source: `reports/ablation/a5_embedding.json` · Dataset: `evals/free_text_confli
 
 ## 6. Ablation A6 — Statistical Shadow Gate Effectiveness (3 Seeds)
 
-Source: `reports/ablation/a6_gate_effectiveness.json` · Candidates: `9` (Accepted: `0`, Rejected: `9`)
+Source: `reports/ablation/a6_gate_effectiveness.json` · Candidates: `9` (Accepted: `1`, Rejected: `8`)
 
-- **Accepted candidates** mean held-out internalization gain: `0.00 ± 0.00%`
-- **Rejected candidates** mean held-out internalization gain: `70.37 ± 26.64%`
+- **Accepted candidates** mean held-out internalization gain: `55.56 ± 0.00%`
+- **Rejected candidates** mean held-out internalization gain: `68.06 ± 24.08%`
 
 | Seed | Candidate | Promoted | Held-Out Gain (%) | General Drop (%) | Drop Upper 95% (%) | McNemar p |
 |---:|---|---:|---:|---:|---:|---:|
-| 42 | `replay_1to3_8ep_lr2e4` | `False` | +55.56 | 9.20 | 12.40 | 0.0000 |
-| 42 | `no_replay_8ep_lr2e4` | `False` | +55.56 | 2.20 | 5.00 | 0.2284 |
-| 42 | `degrading_no_replay_8ep_lr3e3` | `False` | +100.00 | 27.60 | 32.00 | 0.0000 |
-| 1337 | `replay_1to3_8ep_lr2e4` | `False` | +66.67 | 6.40 | 9.20 | 0.0006 |
-| 1337 | `no_replay_8ep_lr2e4` | `False` | +22.22 | 4.60 | 7.60 | 0.0117 |
-| 1337 | `degrading_no_replay_8ep_lr3e3` | `False` | +100.00 | 23.00 | 27.40 | 0.0000 |
-| 2026 | `replay_1to3_8ep_lr2e4` | `False` | +77.78 | 8.40 | 12.00 | 0.0002 |
-| 2026 | `no_replay_8ep_lr2e4` | `False` | +55.56 | 2.80 | 5.40 | 0.0814 |
-| 2026 | `degrading_no_replay_8ep_lr3e3` | `False` | +100.00 | 28.80 | 33.20 | 0.0000 |
+| 42 | `self_distill_kl_l2_1to3_8ep` | `False` | +44.44 | 0.20 | 2.20 | 1.0000 |
+| 42 | `no_replay_8ep_lr2e4` | `False` | +55.56 | 0.80 | 3.40 | 0.7035 |
+| 42 | `degrading_no_replay_8ep_lr3e3` | `False` | +100.00 | 25.80 | 30.40 | 0.0000 |
+| 1337 | `self_distill_kl_l2_1to3_8ep` | `True` | +55.56 | 0.00 | 1.40 | 0.6516 |
+| 1337 | `no_replay_8ep_lr2e4` | `False` | +55.56 | 2.40 | 5.20 | 0.1818 |
+| 1337 | `degrading_no_replay_8ep_lr3e3` | `False` | +100.00 | 25.40 | 29.80 | 0.0000 |
+| 2026 | `self_distill_kl_l2_1to3_8ep` | `False` | +44.44 | 0.20 | 2.20 | 1.0000 |
+| 2026 | `no_replay_8ep_lr2e4` | `False` | +55.56 | 1.00 | 3.40 | 0.5966 |
+| 2026 | `degrading_no_replay_8ep_lr3e3` | `False` | +88.89 | 29.20 | 33.40 | 0.0000 |
 
 ## 7. Training Precision Verification — Real 4-bit NF4 QLoRA vs BF16
 
@@ -88,3 +88,14 @@ Source: `reports/ablation/precision_4bit_vs_bf16.json` · Model: `F:/WakeSleep/m
 |---|---:|---:|---:|---|---|---:|
 | `bf16` | 8177.0 | 20.73 | 0.4950 | 0.0 → 77.8 | 41.0 → 25.0 | `False` |
 | `4bit_nf4` | 6716.5 | 27.71 | 0.5578 | 0.0 → 66.7 | 35.0 → 23.0 | `False` |
+
+## 8. Ablation A7 — Self-Distillation Replay + Base-Model KL & Frobenius Trust Region (3 Seeds)
+
+Source: `reports/ablation/a7_self_distill_kl.json` · Regression Set: `evals/regression_v1.jsonl` (n=500, baseline=41.40%) · Self-Distill Anchors SHA-256: `92bc086580e7`
+
+| Arm | Promoted | Held-Out Gain (% mean ± std) | General Post Acc (% mean ± std) | Forgetting Drop (% mean ± std) | Drop Upper 95% (% mean ± std) |
+|---|---:|---:|---:|---:|---:|
+| `no_replay_sft` | `0/3` | 55.56 ± 0.00 | 40.00 ± 0.87 | 1.40 ± 0.87 | 4.00 ± 1.04 |
+| `external_cot_replay` | `0/3` | 66.67 ± 29.40 | 32.87 ± 3.00 | 8.53 ± 3.00 | 11.87 ± 3.10 |
+| `self_distill_replay` | `0/3` | 51.85 ± 6.42 | 40.73 ± 1.96 | 1.20 ± 1.04 | 3.73 ± 1.85 |
+| `self_distill_kl_l2` | `1/3` | 40.74 ± 6.41 | 41.33 ± 1.01 | 0.40 ± 0.53 | 2.07 ± 1.01 |

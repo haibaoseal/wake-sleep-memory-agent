@@ -67,8 +67,29 @@ def _check_committed_reports_and_readme(errors: list[str]) -> None:
     if a1.exists():
         data = json.loads(a1.read_text(encoding="utf-8"))
         lora_mean = f"{data['summary']['LoRA-only (No Retrieval)']['accuracy_pct']['mean']:.2f}"
+        full_mean = f"{data['summary']['Retrieval + LoRA (Full Wake-Sleep)']['accuracy_pct']['mean']:.2f}"
         if lora_mean not in readme:
             errors.append(f"README.md missing A1 LoRA-only mean {lora_mean} from {a1.relative_to(ROOT)}")
+        if full_mean not in readme:
+            errors.append(f"README.md missing A1 Retrieval+LoRA mean {full_mean} from {a1.relative_to(ROOT)}")
+
+    a2 = ROOT / "reports" / "ablation" / "a2_replay_ratio.json"
+    if a2.exists():
+        data = json.loads(a2.read_text(encoding="utf-8"))
+        d0 = f"{data['results']['0:1']['general_forgetting_drop_pct']['mean']:.2f}"
+        d3 = f"{data['results']['1:3']['general_forgetting_drop_pct']['mean']:.2f}"
+        if d0 not in readme or d3 not in readme:
+            errors.append(f"README.md missing A2 5-cycle forgetting drops ({d0}, {d3}) from {a2.relative_to(ROOT)}")
+
+    a7 = ROOT / "reports" / "ablation" / "a7_self_distill_kl.json"
+    if a7.exists():
+        data = json.loads(a7.read_text(encoding="utf-8"))
+        kl_drop = f"{data['summary']['self_distill_kl_l2']['general_drop_pct']['mean']:.2f}"
+        ext_drop = f"{data['summary']['external_cot_replay']['general_drop_pct']['mean']:.2f}"
+        if kl_drop not in readme or ext_drop not in readme:
+            errors.append(
+                f"README.md missing A7 forgetting drops ({ext_drop}, {kl_drop}) from {a7.relative_to(ROOT)}"
+            )
 
 
 def _check_simulated_outputs(errors: list[str]) -> None:

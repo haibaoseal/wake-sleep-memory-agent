@@ -1,0 +1,253 @@
+{
+  "experiment": "A7_self_distill_kl",
+  "git_commit": "f6732c0",
+  "seeds": [
+    42,
+    1337,
+    2026
+  ],
+  "simulated": false,
+  "model": "F:/WakeSleep/models/Qwen2.5-0.5B-Instruct",
+  "precision": "bf16",
+  "regression_source": "evals/regression_v1.jsonl",
+  "regression_eval_items": 500,
+  "baseline_general_acc_pct": 41.4,
+  "baseline_gsm8k_acc_pct": 40.0,
+  "baseline_mmlu_acc_pct": 42.8,
+  "self_distill_anchor_path": "evals\\self_distill_anchors_qwen05b.jsonl",
+  "self_distill_anchor_sha256": "92bc086580e7f2a18fdd818490f629180c1347406d729d232e4d492dcc7bff73",
+  "summary": {
+    "no_replay_sft": {
+      "promoted_count": 0,
+      "total_seeds": 3,
+      "held_out_gain_pct": {
+        "mean": 55.56,
+        "std": 0.0
+      },
+      "general_post_acc_pct": {
+        "mean": 40.0,
+        "std": 0.87
+      },
+      "general_drop_pct": {
+        "mean": 1.4,
+        "std": 0.87
+      },
+      "drop_upper_95_pct": {
+        "mean": 4.0,
+        "std": 1.04
+      },
+      "per_seed": [
+        {
+          "seed": 42,
+          "promoted": false,
+          "held_out_gain_pct": 55.56,
+          "held_out_lower_95_pct": 33.33,
+          "general_pre_acc_pct": 41.4,
+          "general_post_acc_pct": 40.6,
+          "general_drop_pct": 0.8,
+          "drop_upper_95_pct": 3.4,
+          "mcnemar_p": 0.703537,
+          "promoted_memories": 0
+        },
+        {
+          "seed": 1337,
+          "promoted": false,
+          "held_out_gain_pct": 55.56,
+          "held_out_lower_95_pct": 33.33,
+          "general_pre_acc_pct": 41.4,
+          "general_post_acc_pct": 39.0,
+          "general_drop_pct": 2.4,
+          "drop_upper_95_pct": 5.2,
+          "mcnemar_p": 0.18181,
+          "promoted_memories": 0
+        },
+        {
+          "seed": 2026,
+          "promoted": false,
+          "held_out_gain_pct": 55.56,
+          "held_out_lower_95_pct": 33.33,
+          "general_pre_acc_pct": 41.4,
+          "general_post_acc_pct": 40.4,
+          "general_drop_pct": 1.0,
+          "drop_upper_95_pct": 3.4,
+          "mcnemar_p": 0.596642,
+          "promoted_memories": 0
+        }
+      ]
+    },
+    "external_cot_replay": {
+      "promoted_count": 0,
+      "total_seeds": 3,
+      "held_out_gain_pct": {
+        "mean": 66.67,
+        "std": 29.4
+      },
+      "general_post_acc_pct": {
+        "mean": 32.87,
+        "std": 3.0
+      },
+      "general_drop_pct": {
+        "mean": 8.53,
+        "std": 3.0
+      },
+      "drop_upper_95_pct": {
+        "mean": 11.87,
+        "std": 3.1
+      },
+      "per_seed": [
+        {
+          "seed": 42,
+          "promoted": false,
+          "held_out_gain_pct": 33.33,
+          "held_out_lower_95_pct": 11.11,
+          "general_pre_acc_pct": 41.4,
+          "general_post_acc_pct": 29.8,
+          "general_drop_pct": 11.6,
+          "drop_upper_95_pct": 15.0,
+          "mcnemar_p": 0.0,
+          "promoted_memories": 0
+        },
+        {
+          "seed": 1337,
+          "promoted": false,
+          "held_out_gain_pct": 88.89,
+          "held_out_lower_95_pct": 66.67,
+          "general_pre_acc_pct": 41.4,
+          "general_post_acc_pct": 35.8,
+          "general_drop_pct": 5.6,
+          "drop_upper_95_pct": 8.8,
+          "mcnemar_p": 0.006637,
+          "promoted_memories": 0
+        },
+        {
+          "seed": 2026,
+          "promoted": false,
+          "held_out_gain_pct": 77.78,
+          "held_out_lower_95_pct": 55.56,
+          "general_pre_acc_pct": 41.4,
+          "general_post_acc_pct": 33.0,
+          "general_drop_pct": 8.4,
+          "drop_upper_95_pct": 11.8,
+          "mcnemar_p": 9e-05,
+          "promoted_memories": 0
+        }
+      ]
+    },
+    "self_distill_replay": {
+      "promoted_count": 0,
+      "total_seeds": 3,
+      "held_out_gain_pct": {
+        "mean": 51.85,
+        "std": 6.42
+      },
+      "general_post_acc_pct": {
+        "mean": 40.73,
+        "std": 1.96
+      },
+      "general_drop_pct": {
+        "mean": 1.2,
+        "std": 1.04
+      },
+      "drop_upper_95_pct": {
+        "mean": 3.73,
+        "std": 1.85
+      },
+      "per_seed": [
+        {
+          "seed": 42,
+          "promoted": false,
+          "held_out_gain_pct": 55.56,
+          "held_out_lower_95_pct": 33.33,
+          "general_pre_acc_pct": 41.4,
+          "general_post_acc_pct": 43.0,
+          "general_drop_pct": 0.0,
+          "drop_upper_95_pct": 1.6,
+          "mcnemar_p": 0.488434,
+          "promoted_memories": 0
+        },
+        {
+          "seed": 1337,
+          "promoted": false,
+          "held_out_gain_pct": 44.44,
+          "held_out_lower_95_pct": 22.22,
+          "general_pre_acc_pct": 41.4,
+          "general_post_acc_pct": 39.6,
+          "general_drop_pct": 1.8,
+          "drop_upper_95_pct": 4.8,
+          "mcnemar_p": 0.391191,
+          "promoted_memories": 0
+        },
+        {
+          "seed": 2026,
+          "promoted": false,
+          "held_out_gain_pct": 55.56,
+          "held_out_lower_95_pct": 33.33,
+          "general_pre_acc_pct": 41.4,
+          "general_post_acc_pct": 39.6,
+          "general_drop_pct": 1.8,
+          "drop_upper_95_pct": 4.8,
+          "mcnemar_p": 0.379999,
+          "promoted_memories": 0
+        }
+      ]
+    },
+    "self_distill_kl_l2": {
+      "promoted_count": 1,
+      "total_seeds": 3,
+      "held_out_gain_pct": {
+        "mean": 40.74,
+        "std": 6.41
+      },
+      "general_post_acc_pct": {
+        "mean": 41.33,
+        "std": 1.01
+      },
+      "general_drop_pct": {
+        "mean": 0.4,
+        "std": 0.53
+      },
+      "drop_upper_95_pct": {
+        "mean": 2.07,
+        "std": 1.01
+      },
+      "per_seed": [
+        {
+          "seed": 42,
+          "promoted": false,
+          "held_out_gain_pct": 44.44,
+          "held_out_lower_95_pct": 22.22,
+          "general_pre_acc_pct": 41.4,
+          "general_post_acc_pct": 41.2,
+          "general_drop_pct": 0.2,
+          "drop_upper_95_pct": 2.2,
+          "mcnemar_p": 1.0,
+          "promoted_memories": 0
+        },
+        {
+          "seed": 1337,
+          "promoted": true,
+          "held_out_gain_pct": 33.33,
+          "held_out_lower_95_pct": 11.11,
+          "general_pre_acc_pct": 41.4,
+          "general_post_acc_pct": 42.4,
+          "general_drop_pct": 0.0,
+          "drop_upper_95_pct": 1.0,
+          "mcnemar_p": 0.522397,
+          "promoted_memories": 1
+        },
+        {
+          "seed": 2026,
+          "promoted": false,
+          "held_out_gain_pct": 44.44,
+          "held_out_lower_95_pct": 22.22,
+          "general_pre_acc_pct": 41.4,
+          "general_post_acc_pct": 40.4,
+          "general_drop_pct": 1.0,
+          "drop_upper_95_pct": 3.0,
+          "mcnemar_p": 0.532709,
+          "promoted_memories": 0
+        }
+      ]
+    }
+  }
+}
