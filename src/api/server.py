@@ -211,7 +211,14 @@ class WakeSleepService:
         active_reg = self.registry.get_active()
         row = self.agent.db.serving_adapter()
 
-        if active_reg is not None:
+        # The serving pointer is committed together with consolidated memories.
+        # Registry bookkeeping can lag behind if the process exits during publication.
+        if row is not None:
+            version = str(row["version"])
+            path = str(row["path"])
+            base = str(row["base"])
+            cycle = int(row["cycle"])
+        elif active_reg is not None:
             version = active_reg.version
             path = active_reg.adapter_path
             base = active_reg.base_model
@@ -220,11 +227,6 @@ class WakeSleepService:
                 if isinstance(active_reg.gate_report, dict)
                 else 0
             )
-        elif row is not None:
-            version = str(row["version"])
-            path = str(row["path"])
-            base = str(row["base"])
-            cycle = int(row["cycle"])
         else:
             return
 
@@ -236,9 +238,17 @@ class WakeSleepService:
                 f"not {self.config.model.base_model_name_or_path}"
             )
         self.agent.hot_swap_lora(version, path)
+        self._recover_memories_after_reload(version, cycle)
         self.agent.current_cycle = cycle
         self.serving_adapter_path = path
         self.agent.db.set_serving_adapter(cycle=cycle, version=version, path=path, base=base)
+
+    def _recover_memories_after_reload(self, version: str, cycle: int) -> None:
+        # A CLI rollback can happen while the service (and its Qdrant index) is offline.
+        # Only memories consolidated after the loaded checkpoint need retrieval again.
+        self.agent.db.reactivate_consolidated_memories(
+            min_cycle_exclusive=cycle, reason=f"adapter_reload:{version}", cycle=cycle
+        )
 
     def switch_adapter(
         self,
@@ -360,13 +370,8 @@ class WakeSleepService:
             self.serving_adapter_path = target.adapter_path
             self.agent.current_cycle = target_cycle
 
-            # Free previous independent backend copy if it does not share base weights
-            if (
-                prev_backend is not candidate_backend
-                and getattr(prev_backend, "_shared_holder", None) is None
-                and hasattr(prev_backend, "cleanup")
-            ):
-                prev_backend.cleanup()
+            # In-flight queries and shadow evaluations hold their own reference to the
+            # previous backend. Its model must survive until the last reader finishes.
 
             return {
                 **rec.model_dump(),
@@ -445,6 +450,7 @@ class WakeSleepService:
             loaded_ok = False
             try:
                 candidate_backend.hot_swap_lora(version=persisted_ver, adapter_path=persisted_path)
+                self._recover_memories_after_reload(persisted_ver, persisted_cycle)
                 loaded_ok = True
             except Exception as exc:
                 self.agent.db.audit.append(
@@ -465,12 +471,6 @@ class WakeSleepService:
             self.agent.backend = candidate_backend
             self.serving_adapter_path = persisted_path
             self.agent.current_cycle = persisted_cycle
-            if (
-                prev_backend is not candidate_backend
-                and getattr(prev_backend, "_shared_holder", None) is None
-                and hasattr(prev_backend, "cleanup")
-            ):
-                prev_backend.cleanup()
             self.agent.db.audit.append(
                 event_type="adapter.reloaded_from_db",
                 entity_id=persisted_ver,
@@ -544,7 +544,13 @@ class WakeSleepService:
         try:
             self.promoter.regression_evaluator = reg_eval
             sft_examples = self.synthesizer.synthesize_batch(active_mems)
-            mixer = ReplayMixer(replay_ratio=ratio, seed=self.config.project.seed)
+            sd_path = self.config.sleep_worker.self_distill_anchor_path.strip()
+            if sd_path:
+                mixer = ReplayMixer.from_jsonl(
+                    sd_path, replay_ratio=ratio, seed=self.config.project.seed
+                )
+            else:
+                mixer = ReplayMixer(replay_ratio=ratio, seed=self.config.project.seed)
             mixed = mixer.mix(sft_examples, cycle=cycle)
 
             train_result = self.consolidator.consolidate(
@@ -553,6 +559,7 @@ class WakeSleepService:
                 cycle=cycle,
                 mode="mock" if self.config.model.backend == "mock" else "peft",
                 previous_adapter=self.serving_adapter_path,
+                seed=self.config.project.seed,
             )
             decision = self.promoter.evaluate_and_promote(
                 agent=self.agent,

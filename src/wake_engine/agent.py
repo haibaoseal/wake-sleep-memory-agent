@@ -371,6 +371,11 @@ class HuggingFaceLoRABackend(BaseInferenceBackend):
 
         if self._shared_holder is None:
             if hasattr(self, "model") and self.model is not None:
+                if not self.load_in_4bit:
+                    try:
+                        self.model.to("cpu")
+                    except Exception:
+                        pass
                 del self.model
                 self.model = None
                 gc.collect()
@@ -487,30 +492,50 @@ class HuggingFaceLoRABackend(BaseInferenceBackend):
             with torch.no_grad():
                 if peft_loaded and self.active_lora_version == "base" and hasattr(model, "disable_adapter"):
                     with model.disable_adapter():
-                        outputs = model.generate(
+                        gen_out = model.generate(
                             **inputs,
                             streamer=first_token,
                             max_new_tokens=max_new_tokens,
                             do_sample=self.temperature > 0.0,
                             temperature=self.temperature if self.temperature > 0.0 else None,
                             pad_token_id=self.tokenizer.eos_token_id,
+                            output_scores=True,
+                            return_dict_in_generate=True,
                         )
                 else:
                     if peft_loaded and self.active_lora_version != "base" and hasattr(model, "set_adapter"):
                         model.set_adapter(self.active_lora_version)
-                    outputs = model.generate(
+                    gen_out = model.generate(
                         **inputs,
                         streamer=first_token,
                         max_new_tokens=max_new_tokens,
                         do_sample=self.temperature > 0.0,
                         temperature=self.temperature if self.temperature > 0.0 else None,
                         pad_token_id=self.tokenizer.eos_token_id,
+                        output_scores=True,
+                        return_dict_in_generate=True,
                     )
             ttft_ms = first_token.elapsed_ms()
-            gen_tokens = outputs[0][inputs["input_ids"].shape[1] :]
+            in_len = int(inputs["input_ids"].shape[1])
+            gen_tokens = gen_out.sequences[0][in_len:]
             text = self.tokenizer.decode(gen_tokens, skip_special_tokens=True).strip()
-        conf = 0.35 if (not text or text.lower() in {"unknown", "n/a"}) else 0.90
-        return text, conf, ttft_ms
+            # Real sequence confidence: geometric mean token probability from generation scores
+            conf = 0.0
+            scores = getattr(gen_out, "scores", None)
+            if text and text.lower() not in {"unknown", "n/a"} and scores:
+                logprobs: list[Any] = []
+                for step_logits, tok_id in zip(scores, gen_tokens):
+                    if int(tok_id.item()) == int(self.tokenizer.eos_token_id):
+                        break
+                    step_lp = torch.log_softmax(step_logits[0].float(), dim=-1)[tok_id]
+                    logprobs.append(step_lp)
+                if logprobs:
+                    conf = float(torch.exp(torch.stack(logprobs).mean()).clamp(0.0, 1.0).item())
+                else:
+                    conf = 0.35
+            else:
+                conf = 0.25
+        return text, round(conf, 4), ttft_ms
 
     def generate_batch(
         self,
@@ -595,6 +620,8 @@ class HuggingFaceLoRABackend(BaseInferenceBackend):
             finally:
                 self.tokenizer.padding_side = orig_padding_side
                 self.tokenizer.pad_token = orig_pad_token
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
         return results
 
     def score_multiple_choice_batch(
@@ -647,6 +674,8 @@ class HuggingFaceLoRABackend(BaseInferenceBackend):
             finally:
                 self.tokenizer.padding_side = orig_padding_side
                 self.tokenizer.pad_token = orig_pad_token
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
         return results
 
 

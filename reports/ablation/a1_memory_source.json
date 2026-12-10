@@ -1,6 +1,6 @@
 {
   "experiment": "A1_memory_source",
-  "git_commit": "09fcb51",
+  "git_commit": "f6732c0",
   "seeds": [
     42,
     1337,
@@ -10,6 +10,11 @@
   "model": "F:/WakeSleep/models/Qwen2.5-0.5B-Instruct",
   "precision": "bf16",
   "num_eval_queries": 105,
+  "selective_verified_consolidated_per_seed": [
+    6,
+    20,
+    2
+  ],
   "summary": {
     "Long-Context": {
       "accuracy_pct": {
@@ -17,8 +22,8 @@
         "std": 0.0
       },
       "ttft_ms": {
-        "mean": 100.11,
-        "std": 0.78
+        "mean": 102.09,
+        "std": 3.35
       },
       "prompt_tokens": {
         "mean": 3373.6,
@@ -36,8 +41,8 @@
         "std": 0.0
       },
       "ttft_ms": {
-        "mean": 23.47,
-        "std": 0.45
+        "mean": 60.74,
+        "std": 2.9
       },
       "prompt_tokens": {
         "mean": 212.07,
@@ -55,8 +60,8 @@
         "std": 0.0
       },
       "ttft_ms": {
-        "mean": 23.62,
-        "std": 0.59
+        "mean": 63.99,
+        "std": 2.46
       },
       "prompt_tokens": {
         "mean": 225.86,
@@ -70,40 +75,40 @@
     },
     "LoRA-only (No Retrieval)": {
       "accuracy_pct": {
-        "mean": 33.65,
-        "std": 5.82
+        "mean": 25.4,
+        "std": 3.85
       },
       "ttft_ms": {
-        "mean": 41.99,
-        "std": 0.18
+        "mean": 94.5,
+        "std": 40.63
       },
       "prompt_tokens": {
         "mean": 161.6,
         "std": 0.0
       },
       "per_seed_accuracy": [
-        32.38,
-        40.0,
-        28.57
+        21.9,
+        29.52,
+        24.76
       ]
     },
     "Retrieval + LoRA (Full Wake-Sleep)": {
       "accuracy_pct": {
-        "mean": 33.65,
-        "std": 5.82
+        "mean": 88.89,
+        "std": 7.02
       },
       "ttft_ms": {
-        "mean": 41.48,
-        "std": 0.54
+        "mean": 106.05,
+        "std": 20.35
       },
       "prompt_tokens": {
-        "mean": 161.6,
-        "std": 0.0
+        "mean": 219.66,
+        "std": 6.35
       },
       "per_seed_accuracy": [
-        32.38,
-        40.0,
-        28.57
+        91.43,
+        80.95,
+        94.29
       ]
     }
   }

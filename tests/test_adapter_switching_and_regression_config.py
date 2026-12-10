@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from src.api.server import create_app
@@ -295,7 +296,8 @@ def test_sleep_rejects_missing_empty_or_malformed_regression_dataset(tmp_path: P
         app.state.service.agent.db.close()
 
 
-def test_out_of_band_cli_rollback_hot_reloads_on_next_query(tmp_path: Path) -> None:
+@pytest.mark.parametrize("restart", [False, True], ids=["live", "cold-start"])
+def test_out_of_band_cli_rollback_hot_reloads_on_next_query(tmp_path: Path, restart: bool) -> None:
     """Offline CLI registry rollback updates serving_adapter and running service hot-reloads on next query."""
     from src.registry import AdapterRegistry
 
@@ -316,10 +318,130 @@ def test_out_of_band_cli_rollback_hot_reloads_on_next_query(tmp_path: Path) -> N
         finally:
             cli_reg.close()
 
-        # Next query on the already-running service automatically detects drift and hot-reloads ver_a
-        q = client.post("/v1/wake/query", json={"question": "What is the default timeout for Gateway Alpha?"})
+        if restart:
+            app.state.service.agent.db.close()
+            app = create_app(cfg)
+            client = TestClient(app)
+
+        # A never learned B's fact. Both live reload and cold startup must restore retrieval.
+        q = client.post("/v1/wake/query", json={"question": "What is the backup storage engine for VaultDB?"})
         assert q.status_code == 200
         assert q.json()["active_lora_version"] == ver_a
-        assert app.state.service.agent.backend.get_loaded_adapter_info()["active_lora_version"] == ver_a
+        assert q.json()["retrieved_count"] >= 1
+        assert "PebbleDB" in q.json()["answer"]
+        active = app.state.service.agent.db.list_memories(status=MemoryStatus.ACTIVE)
+        assert [row.fact_value for row in active] == ["PebbleDB"]
     finally:
         app.state.service.agent.db.close()
+
+
+@pytest.mark.parametrize("gsm_count,mmlu_count", [(9, 1), (1, 9), (5, 5)])
+def test_uneven_regression_subset_fills_requested_size(tmp_path, gsm_count, mmlu_count):
+    from src.eval_gate.regression_eval import RegressionEvaluator
+
+    rows = [
+        {"domain": domain, "question": f"{domain} {i}", "answer": 0, "answer_text": f"sample {i}"}
+        for domain, count in [("gsm8k", gsm_count), ("mmlu", mmlu_count)]
+        for i in range(count)
+    ]
+    path = tmp_path / "reg.jsonl"
+    path.write_text("\n".join(json.dumps(row) for row in rows), encoding="utf-8")
+    evaluator = RegressionEvaluator.from_jsonl(path, max_items=6)
+    assert len(evaluator.items) == 6
+    assert {domain for domain, _, _ in evaluator.items} == {"gsm8k", "mmlu"}
+    for (_, question, answer), answer_text in zip(evaluator.items, evaluator.answer_texts):
+        assert answer_text == f"sample {question.split()[1]}"
+        assert answer == "0"
+
+
+@pytest.mark.parametrize("key,invalid", [("question", None), ("answer", []), ("domain", False)])
+def test_invalid_regression_fields_fail_before_training(tmp_path, key, invalid):
+    row = {"domain": "mmlu", "question": "example?", "answer": "A", key: invalid}
+    path = tmp_path / "invalid.jsonl"
+    path.write_text(json.dumps(row), encoding="utf-8")
+    app = create_app(_make_persistent_cfg(tmp_path, reg_path=str(path)))
+    try:
+        client = TestClient(app)
+        client.post("/v1/wake/ingest", json={"text": "1. The backup engine is PebbleDB."})
+        response = client.post("/v1/sleep/trigger", json={})
+        assert response.status_code == 422
+        assert key in response.json()["detail"] and "line 1" in response.json()["detail"]
+        assert client.get("/v1/sleep/jobs").json() == []
+    finally:
+        app.state.service.agent.db.close()
+
+
+@pytest.mark.parametrize("switch", ["api", "cli"])
+def test_in_flight_query_finishes_on_original_backend(tmp_path, monkeypatch, switch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from src.registry import AdapterRegistry
+    from src.wake_engine.agent import MockLoRABackend
+
+    cfg = _make_persistent_cfg(tmp_path)
+    app = create_app(cfg)
+    service = app.state.service
+    client = TestClient(app)
+    old = service.agent.backend
+    entered, resume, unloaded = Event(), Event(), Event()
+    original_generate = MockLoRABackend.generate
+
+    def blocked_generate(self, *args, **kwargs):
+        if self is old:
+            entered.set()
+            assert resume.wait(15)
+            assert not unloaded.is_set(), "The request's model was unloaded during generation"
+        return original_generate(self, *args, **kwargs)
+
+    def cleanup(self):
+        if self is old:
+            unloaded.set()
+
+    monkeypatch.setattr(MockLoRABackend, "generate", blocked_generate)
+    monkeypatch.setattr(MockLoRABackend, "cleanup", cleanup, raising=False)
+    service.registry.register(AdapterRecord(
+        version="B", base_model=cfg.model.base_model_name_or_path, adapter_path=str(tmp_path)
+    ))
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(client.post, "/v1/wake/query", json={"question": "Hello?"})
+            try:
+                assert entered.wait(15)
+                if switch == "api":
+                    assert client.post("/v1/adapters/B/promote").status_code == 200
+                else:
+                    registry = AdapterRegistry(cfg.memory_store.sqlite_path)
+                    try:
+                        registry.promote("B")
+                    finally:
+                        registry.close()
+                newer = client.post("/v1/wake/query", json={"question": "Hello?"})
+                assert newer.json()["active_lora_version"] == "B"
+            finally:
+                resume.set()
+            assert pending.result(timeout=15).json()["active_lora_version"] == "base"
+    finally:
+        service.agent.db.close()
+
+
+def test_restart_prefers_committed_serving_pointer_over_stale_registry(tmp_path):
+    cfg = _make_persistent_cfg(tmp_path)
+    app = create_app(cfg)
+    service = app.state.service
+    try:
+        service.registry.register(AdapterRecord(
+            version="old", adapter_path=str(tmp_path), base_model=cfg.model.base_model_name_or_path,
+            is_active=True,
+        ))
+        service.agent.db.set_serving_adapter(2, "published", str(tmp_path), cfg.model.base_model_name_or_path)
+    finally:
+        service.agent.db.close()
+    restarted = create_app(cfg)
+    try:
+        with TestClient(restarted) as client:
+            response = client.post("/v1/wake/query", json={"question": "Hello?"})
+            response.raise_for_status()
+            assert response.json()["active_lora_version"] == "published"
+    finally:
+        restarted.state.service.agent.db.close()

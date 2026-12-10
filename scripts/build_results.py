@@ -70,7 +70,16 @@ def build_results_markdown() -> str:
     if a1:
         lines.append("## 2. Ablation A1 — Memory Source Attribution (3 Seeds)")
         lines.append("")
-        lines.append(f"Source: `reports/ablation/a1_memory_source.json` · Model: `{a1['model']}` (`{a1['precision']}`) · Seeds: `{a1['seeds']}`")
+        a1_meta = (
+            f"Source: `reports/ablation/a1_memory_source.json` · Model: `{a1['model']}` "
+            f"(`{a1['precision']}`) · Seeds: `{a1['seeds']}`"
+        )
+        if "selective_verified_consolidated_per_seed" in a1:
+            a1_meta += (
+                f" · Selective verified consolidated/seed: "
+                f"`{a1['selective_verified_consolidated_per_seed']}` / `{a1.get('num_eval_queries', 105)}`"
+            )
+        lines.append(a1_meta)
         lines.append("")
         lines.append("| Arm | Accuracy (% mean ± std) | Prompt Tokens (mean ± std) | TTFT ms (mean ± std) |")
         lines.append("|---|---:|---:|---:|")
@@ -85,9 +94,13 @@ def build_results_markdown() -> str:
     if a2:
         lines.append("## 3. Ablation A2 — Anchor Replay Ratio Across 5 Cycles (3 Seeds)")
         lines.append("")
-        lines.append(
-            f"Source: `reports/ablation/a2_replay_ratio.json` · Regression Set: `{a2['regression_source']}` (n={a2['regression_eval_items']})"
+        a2_meta = (
+            f"Source: `reports/ablation/a2_replay_ratio.json` · Regression Set: `{a2['regression_source']}` "
+            f"(n={a2['regression_eval_items']})"
         )
+        if a2.get("anchor_regime"):
+            a2_meta += f" · Regime: `{a2['anchor_regime']}`"
+        lines.append(a2_meta)
         lines.append("")
         lines.append("| Replay Ratio | Baseline General Acc (%) | Final General Acc (% mean ± std) | Forgetting Drop (% mean ± std) | Held-Out Internalization (% mean ± std) |")
         lines.append("|---|---:|---:|---:|---:|")
@@ -177,6 +190,32 @@ def build_results_markdown() -> str:
                 f"| `{r['precision']}` | {r['peak_allocated_vram_mb']:.1f} | {r['train_elapsed_sec']:.2f} "
                 f"| {r['train_loss']:.4f} | {r['held_out_pre_acc_pct']:.1f} → {r['held_out_post_acc_pct']:.1f} "
                 f"| {r['general_pre_acc_pct']:.1f} → {r['general_post_acc_pct']:.1f} | `{r['promoted']}` |"
+            )
+        lines.append("")
+
+    # --- Section 8: A7 Self-Distillation Replay + Base-Model KL + Frobenius Trust Region ---
+    a7 = _load(ROOT / "reports/ablation/a7_self_distill_kl.json")
+    if a7:
+        lines.append(
+            "## 8. Ablation A7 — Self-Distillation Replay + Base-Model KL & Frobenius Trust Region (3 Seeds)"
+        )
+        lines.append("")
+        lines.append(
+            f"Source: `reports/ablation/a7_self_distill_kl.json` · Regression Set: `{a7['regression_source']}` "
+            f"(n={a7['regression_eval_items']}, baseline={a7['baseline_general_acc_pct']:.2f}%) · "
+            f"Self-Distill Anchors SHA-256: `{a7['self_distill_anchor_sha256'][:12]}`"
+        )
+        lines.append("")
+        lines.append(
+            "| Arm | Promoted | Held-Out Gain (% mean ± std) | General Post Acc (% mean ± std) "
+            "| Forgetting Drop (% mean ± std) | Drop Upper 95% (% mean ± std) |"
+        )
+        lines.append("|---|---:|---:|---:|---:|---:|")
+        for arm, stats in a7["summary"].items():
+            lines.append(
+                f"| `{arm}` | `{stats['promoted_count']}/{stats['total_seeds']}` "
+                f"| {_fmt_ms(stats['held_out_gain_pct'])} | {_fmt_ms(stats['general_post_acc_pct'])} "
+                f"| {_fmt_ms(stats['general_drop_pct'])} | {_fmt_ms(stats['drop_upper_95_pct'])} |"
             )
         lines.append("")
 
