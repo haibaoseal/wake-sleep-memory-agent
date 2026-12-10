@@ -82,6 +82,8 @@ class LoRAConfig(BaseModel):
     weight_decay: float = 0.01
     kl_coef: float = 0.0
     kl_temperature: float = 1.0
+    lora_l2_coef: float = 0.0
+    seed: int = 42
     num_train_epochs: int = 3
     per_device_train_batch_size: int = 4
     gradient_accumulation_steps: int = 4

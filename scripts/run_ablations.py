@@ -200,17 +200,19 @@ def run_a1_memory_source(
             with tempfile.TemporaryDirectory() as tmpd:
                 arm_cfg.sleep_worker.lora.output_dir = tmpd
                 arm_cfg.sleep_worker.lora.num_train_epochs = 4
-                arm_cfg.sleep_worker.lora.per_device_train_batch_size = 8
+                arm_cfg.sleep_worker.lora.per_device_train_batch_size = 4
+                arm_cfg.sleep_worker.lora.gradient_accumulation_steps = 2
+                arm_cfg.sleep_worker.lora.seed = seed
                 active_mems = ws.db.list_memories(status=MemoryStatus.ACTIVE)
                 synth = DataSynthesizer(views_per_memory=3)
                 sd_anchor_path = Path("evals/self_distill_anchors_qwen05b.jsonl")
                 if sd_anchor_path.exists():
-                    mixer = ReplayMixer.from_jsonl(sd_anchor_path, replay_ratio=1.0, seed=seed)
+                    mixer = ReplayMixer.from_jsonl(sd_anchor_path, replay_ratio=0.5, seed=seed)
                 else:
-                    mixer = ReplayMixer(replay_ratio=1.0, seed=seed)
+                    mixer = ReplayMixer(replay_ratio=0.5, seed=seed)
                 mixed = mixer.mix(synth.synthesize_batch(active_mems), cycle=1)
                 consolidator = LoRAConsolidator(arm_cfg.sleep_worker.lora, arm_cfg.model)
-                res = consolidator.consolidate(active_mems, mixed, cycle=1, mode="peft")
+                res = consolidator.consolidate(active_mems, mixed, cycle=1, mode="peft", seed=seed)
 
                 shadow = gen.backend.for_evaluation()
                 try:
@@ -239,14 +241,14 @@ def run_a1_memory_source(
 
                     # 5. Retrieval + LoRA (Full Wake-Sleep with selective verified consolidation)
                     # Keep unverified memories ACTIVE so retrieval preserves ~94% accuracy,
-                    # while verified consolidated facts are slimmed out of prompt!
+                    # while Top-1 consolidated suppression slims verified facts out of prompt!
                     if unverified_ids:
                         ws_lora.db.reactivate_consolidated_memories(
                             memory_ids=unverified_ids,
                             reason="selective_consolidation_keep_unverified_active",
                             cycle=1,
                         )
-                    ws_lora.gate.config.min_retrieval_score = 0.25
+                    ws_lora.gate.config.min_retrieval_score = 0.0
                     ws_lora.gate.config.uncertainty_fallback_threshold = 0.65
                     acc, ttft, toks = _score_agent(ws_lora, tmpl)
                     per_arm_scores["Retrieval + LoRA (Full Wake-Sleep)"].append(acc)
@@ -323,8 +325,11 @@ def run_a2_replay_ratio(
             arm_cfg.memory_store.qdrant_mode = "memory"
             arm_cfg.project.seed = seed
             arm_cfg.sleep_worker.lora.num_train_epochs = 4
-            arm_cfg.sleep_worker.lora.per_device_train_batch_size = 4
+            arm_cfg.sleep_worker.lora.per_device_train_batch_size = 2
+            arm_cfg.sleep_worker.lora.gradient_accumulation_steps = 2
             arm_cfg.sleep_worker.lora.kl_coef = 5.0 if ratio > 0.0 else 0.0
+            arm_cfg.sleep_worker.lora.lora_l2_coef = 0.5 if ratio > 0.0 else 0.0
+            arm_cfg.sleep_worker.lora.seed = seed
             ws = WakeSleepMemoryAgent(config=arm_cfg, backend=gen.backend)
             prev_adapter: str | None = None
             try:
@@ -343,7 +348,12 @@ def run_a2_replay_ratio(
                         active_mems = ws.db.list_memories(status=MemoryStatus.ACTIVE)
                         mixed = mixer.mix(synth.synthesize_batch(active_mems), cycle=c_idx)
                         res = consolidator.consolidate(
-                            active_mems, mixed, cycle=c_idx, mode="peft", previous_adapter=prev_adapter
+                            active_mems,
+                            mixed,
+                            cycle=c_idx,
+                            mode="peft",
+                            previous_adapter=prev_adapter,
+                            seed=seed + c_idx,
                         )
                         prev_adapter = res.adapter_path
                         ws.db.mark_consolidated([m.memory_id for m in active_mems], cycle=c_idx)
@@ -359,7 +369,9 @@ def run_a2_replay_ratio(
                         seed_final_reg.append(round(final_reg * 100.0, 2))
 
                         # Held-out internalization on latest consolidated facts
-                        promoter = ShadowPromoter(arm_cfg.eval_gate, MABAdapter(), reg_eval)
+                        promoter = ShadowPromoter(
+                            arm_cfg.eval_gate, MABAdapter(cfg.project.third_party_mab_dir), reg_eval
+                        )
                         cons_mems = ws.db.list_memories(status=MemoryStatus.CONSOLIDATED)
                         # Temporarily score held-out prompts on consolidated latest memories
                         for m in cons_mems:
@@ -391,7 +403,7 @@ def run_a2_replay_ratio(
         "precision": "4bit_nf4" if cfg.model.load_in_4bit else "bf16",
         "regression_source": "evals/regression_v1.jsonl",
         "regression_eval_items": reg_items,
-        "anchor_regime": "self_distill_anchors_qwen05b + base_kl_coef=5.0 (0:1 uses kl=0.0)",
+        "anchor_regime": "self_distill_anchors_qwen05b + base_kl_coef=5.0 + lora_l2_coef=0.5 (0:1 uses kl=0.0, l2=0.0)",
         "baseline_gsm8k_acc_pct": round(base_res.gsm8k_accuracy * 100.0, 2),
         "baseline_mmlu_acc_pct": round(base_res.mmlu_accuracy * 100.0, 2),
         "results": results_by_ratio,
@@ -662,20 +674,20 @@ def run_a6_gate_effectiveness(
     ]
 
     # Fair same-epoch comparison (all 8 epochs) spanning safe positive control + regressing controls:
-    # - self_distill_kl_1to3_8ep: on-policy self-distillation 1:3 replay + base-model KL (kl=5.0)
-    # - no_replay_8ep_lr2e4: same 8 epochs and LR (2e-4), 0:1 no replay, kl=0
+    # - self_distill_kl_l2_1to3_8ep: on-policy self-distillation 1:3 + base-model KL (5.0) + Frobenius L2-SP (0.5)
+    # - no_replay_8ep_lr2e4: same 8 epochs and LR (2e-4), 0:1 no replay, kl=0, l2=0
     # - degrading_no_replay_8ep_lr3e3: same 8 epochs, 0:1 no replay, high LR (3e-3) causing severe forgetting
     candidates = [
-        ("self_distill_kl_1to3_8ep", 3.0, 8, 2e-4, 5.0, "self_distill"),
-        ("no_replay_8ep_lr2e4", 0.0, 8, 2e-4, 0.0, "none"),
-        ("degrading_no_replay_8ep_lr3e3", 0.0, 8, 3e-3, 0.0, "none"),
+        ("self_distill_kl_l2_1to3_8ep", 3.0, 8, 2e-4, 5.0, 0.5, "self_distill"),
+        ("no_replay_8ep_lr2e4", 0.0, 8, 2e-4, 0.0, 0.0, "none"),
+        ("degrading_no_replay_8ep_lr3e3", 0.0, 8, 3e-3, 0.0, 0.0, "none"),
     ]
     gated_records: list[dict[str, Any]] = []
     ungated_records: list[dict[str, Any]] = []
     sd_anchor_path = Path("evals/self_distill_anchors_qwen05b.jsonl")
 
     for seed in seeds:
-        for label, ratio, epochs, lr, kl_coef, anchor_src in candidates:
+        for label, ratio, epochs, lr, kl_coef, l2_coef, anchor_src in candidates:
             arm_cfg = cfg.model_copy(deep=True)
             arm_cfg.memory_store.sqlite_path = ":memory:"
             arm_cfg.memory_store.qdrant_mode = "memory"
@@ -683,8 +695,11 @@ def run_a6_gate_effectiveness(
             arm_cfg.sleep_worker.lora.num_train_epochs = epochs
             arm_cfg.sleep_worker.lora.learning_rate = lr
             arm_cfg.sleep_worker.lora.kl_coef = kl_coef
-            if kl_coef > 0.0:
-                arm_cfg.sleep_worker.lora.per_device_train_batch_size = 4
+            arm_cfg.sleep_worker.lora.lora_l2_coef = l2_coef
+            arm_cfg.sleep_worker.lora.seed = seed
+            if kl_coef > 0.0 or l2_coef > 0.0:
+                arm_cfg.sleep_worker.lora.per_device_train_batch_size = 2
+                arm_cfg.sleep_worker.lora.gradient_accumulation_steps = 2
             arm_cfg.eval_gate.gate_mode = "statistical"
 
             ws = WakeSleepMemoryAgent(config=arm_cfg, backend=gen.backend)
@@ -700,7 +715,9 @@ def run_a6_gate_effectiveness(
                 with tempfile.TemporaryDirectory() as tmpd:
                     arm_cfg.sleep_worker.lora.output_dir = tmpd
                     consolidator = LoRAConsolidator(arm_cfg.sleep_worker.lora, arm_cfg.model)
-                    cand = consolidator.consolidate(active_mems, mixed, cycle=1, mode="peft")
+                    cand = consolidator.consolidate(
+                        active_mems, mixed, cycle=1, mode="peft", seed=seed
+                    )
 
                     promoter = ShadowPromoter(arm_cfg.eval_gate, adapter, reg_eval)
                     dec_gated = promoter.evaluate_and_promote(
@@ -785,15 +802,15 @@ def run_a7_self_distill_kl(
     ]
 
     arms = [
-        ("no_replay_sft", 0.0, 0.0, "none", 2),
-        ("external_cot_replay", 3.0, 0.0, "builtin", 2),
-        ("self_distill_replay", 3.0, 0.0, "self_distill", 4),
-        ("self_distill_kl", 3.0, 5.0, "self_distill", 4),
+        ("no_replay_sft", 0.0, 0.0, 0.0, "none", 2, 1),
+        ("external_cot_replay", 3.0, 0.0, 0.0, "builtin", 2, 1),
+        ("self_distill_replay", 3.0, 0.0, 0.0, "self_distill", 2, 2),
+        ("self_distill_kl_l2", 3.0, 5.0, 0.5, "self_distill", 2, 2),
     ]
 
     per_arm_runs: dict[str, list[dict[str, Any]]] = {a[0]: [] for a in arms}
     for seed in seeds:
-        for arm_name, ratio, kl_coef, anchor_src, bs in arms:
+        for arm_name, ratio, kl_coef, l2_coef, anchor_src, bs, grad_acc in arms:
             arm_cfg = cfg.model_copy(deep=True)
             arm_cfg.memory_store.sqlite_path = ":memory:"
             arm_cfg.memory_store.qdrant_mode = "memory"
@@ -801,7 +818,10 @@ def run_a7_self_distill_kl(
             arm_cfg.sleep_worker.lora.num_train_epochs = 8
             arm_cfg.sleep_worker.lora.learning_rate = 2e-4
             arm_cfg.sleep_worker.lora.kl_coef = kl_coef
+            arm_cfg.sleep_worker.lora.lora_l2_coef = l2_coef
             arm_cfg.sleep_worker.lora.per_device_train_batch_size = bs
+            arm_cfg.sleep_worker.lora.gradient_accumulation_steps = grad_acc
+            arm_cfg.sleep_worker.lora.seed = seed
             arm_cfg.eval_gate.gate_mode = "statistical"
 
             ws = WakeSleepMemoryAgent(config=arm_cfg, backend=gen.backend)
@@ -817,7 +837,9 @@ def run_a7_self_distill_kl(
                 with tempfile.TemporaryDirectory() as tmpd:
                     arm_cfg.sleep_worker.lora.output_dir = tmpd
                     consolidator = LoRAConsolidator(arm_cfg.sleep_worker.lora, arm_cfg.model)
-                    cand = consolidator.consolidate(active_mems, mixed, cycle=1, mode="peft")
+                    cand = consolidator.consolidate(
+                        active_mems, mixed, cycle=1, mode="peft", seed=seed
+                    )
                     promoter = ShadowPromoter(arm_cfg.eval_gate, adapter, reg_eval)
                     dec = promoter.evaluate_and_promote(
                         ws,
@@ -891,19 +913,23 @@ def main() -> None:
     t0 = time.perf_counter()
 
     gen = LocalHFGenerator(cfg)
-    selected = set(args.only)
-    if "a1" in selected:
-        run_a1_memory_source(cfg, gen, args.seeds, args.output_dir)
-    if "a2" in selected:
-        run_a2_replay_ratio(cfg, gen, args.seeds, args.output_dir, reg_items=args.reg_items)
-    if "a34" in selected:
-        run_a3_and_a4_free_text(cfg, gen, args.seeds, args.output_dir)
-    if "a5" in selected:
-        run_a5_embedding(cfg, gen, args.seeds, args.output_dir)
-    if "a6" in selected:
-        run_a6_gate_effectiveness(cfg, gen, args.seeds, args.output_dir, reg_items=args.reg_items)
-    if "a7" in selected:
-        run_a7_self_distill_kl(cfg, gen, args.seeds, args.output_dir, reg_items=args.reg_items)
+    seen: set[str] = set()
+    for step in args.only:
+        if step in seen:
+            continue
+        seen.add(step)
+        if step == "a1":
+            run_a1_memory_source(cfg, gen, args.seeds, args.output_dir)
+        elif step == "a2":
+            run_a2_replay_ratio(cfg, gen, args.seeds, args.output_dir, reg_items=args.reg_items)
+        elif step == "a34":
+            run_a3_and_a4_free_text(cfg, gen, args.seeds, args.output_dir)
+        elif step == "a5":
+            run_a5_embedding(cfg, gen, args.seeds, args.output_dir)
+        elif step == "a6":
+            run_a6_gate_effectiveness(cfg, gen, args.seeds, args.output_dir, reg_items=args.reg_items)
+        elif step == "a7":
+            run_a7_self_distill_kl(cfg, gen, args.seeds, args.output_dir, reg_items=args.reg_items)
 
     print(f"All selected ablations completed in {time.perf_counter() - t0:.1f}s")
 

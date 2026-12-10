@@ -140,6 +140,7 @@ class LoRAConsolidator:
         cycle: int,
         mode: Literal["mock", "peft"] | None = None,
         previous_adapter: str | None = None,
+        seed: int | None = None,
     ) -> LoRATrainingResult:
         """Train a candidate LoRA adapter for `cycle` and persist artifacts to disk."""
         run_mode: Literal["mock", "peft"] = mode or (
@@ -190,6 +191,7 @@ class LoRAConsolidator:
                 active_ids=active_ids,
                 learned_map=learned_map,
                 mixed_report=mixed_report,
+                seed=seed,
             )
 
         return self._train_mock_lora(
@@ -303,6 +305,7 @@ class LoRAConsolidator:
         active_ids: list[str],
         learned_map: dict[str, str],
         mixed_report: MixedDatasetReport,
+        seed: int | None = None,
     ) -> LoRATrainingResult:
         """Real PEFT LoRA / 4-bit QLoRA incremental fine-tuning with response-only loss."""
         import torch
@@ -314,9 +317,17 @@ class LoRAConsolidator:
             BitsAndBytesConfig,
             Trainer,
             TrainingArguments,
+            set_seed,
         )
 
         t0 = time.perf_counter()
+        import gc
+
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        effective_seed = int(seed if seed is not None else self.lora_config.seed)
+        set_seed(effective_seed)
         model_id = self.model_config.base_model_name_or_path
         tokenizer = AutoTokenizer.from_pretrained(model_id)
         pad_id = (
@@ -367,6 +378,7 @@ class LoRAConsolidator:
         tok_ds = [build_response_only_sft_record(tokenizer, ex) for ex in mixed_report.examples]
         kl_coef = float(self.lora_config.kl_coef)
         kl_temp = max(0.1, float(self.lora_config.kl_temperature))
+        lora_l2_coef = float(self.lora_config.lora_l2_coef)
 
         train_args = TrainingArguments(
             output_dir=str(adapter_dir / "checkpoints"),
@@ -375,6 +387,8 @@ class LoRAConsolidator:
             gradient_accumulation_steps=self.lora_config.gradient_accumulation_steps,
             learning_rate=self.lora_config.learning_rate,
             weight_decay=self.lora_config.weight_decay,
+            seed=effective_seed,
+            data_seed=effective_seed,
             warmup_ratio=0.1,
             lr_scheduler_type="cosine",
             max_grad_norm=1.0,
@@ -386,15 +400,18 @@ class LoRAConsolidator:
             remove_unused_columns=False,
         )
 
-        if kl_coef > 0.0:
+        if kl_coef > 0.0 or lora_l2_coef > 0.0:
             import torch.nn.functional as F
 
             class _KLRegularizedSFTTrainer(Trainer):
-                """In-place base-model KL distillation trainer (zero extra base-model VRAM).
+                """In-place base-model KL + exact Frobenius trust-region LoRA trainer.
 
                 - Episodic rows (`is_anchor == False`): response-only CE loss drives fact memorization.
-                - Anchor rows (`is_anchor == True`): forward KL(p_base || p_lora) across all non-pad
-                  tokens locks general CoT & MMLU logit trajectories onto the frozen base manifold.
+                - Anchor rows (`is_anchor == True`): forward KL(p_base || p_lora) via in-place
+                  `disable_adapter()` locks general CoT & MMLU logit trajectories to the base model.
+                - Parameter trust region (`lora_l2_coef > 0`): exact squared Frobenius norm
+                  `sum_l ||(alpha/r) B_l A_l||_F^2 = sum_l s^2 tr((B^T B)(A A^T))` bounds nullspace
+                  perturbations on unseen test prompts in O(r^2 (d_in + d_out)) with zero extra VRAM.
                 """
 
                 def compute_loss(
@@ -433,7 +450,7 @@ class LoRAConsolidator:
 
                     # 2. Exact forward KL(p_base || p_lora) using in-place disable_adapter()
                     kl_loss = student_logits.new_tensor(0.0, dtype=torch.float32)
-                    if hasattr(mdl, "disable_adapter"):
+                    if kl_coef > 0.0 and hasattr(mdl, "disable_adapter"):
                         if anchor_mask.any():
                             a_valid = shift_attn[anchor_mask]
                             if a_valid.any():
@@ -447,7 +464,6 @@ class LoRAConsolidator:
                                 b_prob = F.softmax(base_a_logits / kl_temp, dim=-1)
                                 kl_loss = F.kl_div(s_logp, b_prob, reduction="batchmean") * (kl_temp * kl_temp)
                         elif ep_mask.any():
-                            # Even on episodic-only micro-batches, gently pin prompt representations
                             p_valid = (shift_labels[ep_mask] == -100) & shift_attn[ep_mask]
                             if p_valid.any():
                                 with torch.no_grad(), mdl.disable_adapter():
@@ -464,7 +480,30 @@ class LoRAConsolidator:
                                     * (kl_temp * kl_temp)
                                 )
 
-                    total_loss = ep_loss + kl_coef * kl_loss
+                    # 3. Exact LoRA Frobenius trust-region penalty sum ||scale * B @ A||_F^2
+                    l2_loss = student_logits.new_tensor(0.0, dtype=torch.float32)
+                    if lora_l2_coef > 0.0:
+                        for mod in mdl.modules():
+                            lora_a = getattr(mod, "lora_A", None)
+                            lora_b = getattr(mod, "lora_B", None)
+                            scaling = getattr(mod, "scaling", None)
+                            if lora_a is None or lora_b is None or not isinstance(scaling, dict):
+                                continue
+                            for aname in lora_a.keys():
+                                if aname not in lora_b:
+                                    continue
+                                a_w = lora_a[aname].weight
+                                b_w = lora_b[aname].weight
+                                if not (a_w.requires_grad or b_w.requires_grad):
+                                    continue
+                                s_val = float(scaling.get(aname, 1.0))
+                                a_f = a_w.float()
+                                b_f = b_w.float()
+                                gram_a = a_f @ a_f.T
+                                gram_b = b_f.T @ b_f
+                                l2_loss = l2_loss + (s_val * s_val) * (gram_a * gram_b).sum()
+
+                    total_loss = ep_loss + kl_coef * kl_loss + lora_l2_coef * l2_loss
                     return (total_loss, outputs) if return_outputs else total_loss
 
             trainer: Any = _KLRegularizedSFTTrainer(
@@ -506,6 +545,7 @@ class LoRAConsolidator:
                     "cycle": cycle,
                     "base_model": model_id,
                     "precision": precision,
+                    "seed": effective_seed,
                     "simulated": False,
                     "data_sha256": data_sha256,
                     "git_commit": git_commit,

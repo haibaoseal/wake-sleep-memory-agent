@@ -48,17 +48,27 @@ class RetrievalGate:
             model_confidence < self.config.uncertainty_fallback_threshold
         )
 
-        if self.config.filter_consolidated and not trigger_fallback:
-            allowed = [MemoryStatus.ACTIVE]
-        else:
-            # Never recall DEPRECATED records even during fallback
-            allowed = [MemoryStatus.ACTIVE, MemoryStatus.CONSOLIDATED]
-
+        # Search across ACTIVE + CONSOLIDATED (never DEPRECATED) so when a query
+        # specifically matches a verified CONSOLIDATED fact better than any ACTIVE
+        # fact, we slim the prompt to zero tokens instead of injecting unrelated
+        # ACTIVE memories.
         raw_hits = self.db.search(
             query=query,
             top_k=top_k * 2,
-            allowed_statuses=allowed,
+            allowed_statuses=[MemoryStatus.ACTIVE, MemoryStatus.CONSOLIDATED],
         )
+
+        if self.config.filter_consolidated and not trigger_fallback:
+            best_cons = max(
+                (s for r, s in raw_hits if r.status == MemoryStatus.CONSOLIDATED),
+                default=0.0,
+            )
+            best_active = max(
+                (s for r, s in raw_hits if r.status == MemoryStatus.ACTIVE),
+                default=0.0,
+            )
+            if best_cons > 0.2 and best_cons > best_active + 0.05:
+                return []
 
         gated: list[RetrievedMemory] = []
         for rec, raw_score in raw_hits:

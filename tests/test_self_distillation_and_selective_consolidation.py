@@ -117,3 +117,38 @@ def test_build_response_only_sft_record_preserves_is_anchor_flag() -> None:
     rec_anc = build_response_only_sft_record(_DummyTok(), anc)
     assert rec_ep["is_anchor"] is False
     assert rec_anc["is_anchor"] is True
+
+
+def test_top1_consolidated_suppression_without_score_cutoff(tmp_path: Path) -> None:
+    """Top-1 consolidated match slims prompt to 0 tokens even with default min_retrieval_score=0.0."""
+    cfg = AppConfig()
+    cfg.memory_store.sqlite_path = ":memory:"
+    cfg.memory_store.qdrant_mode = "memory"
+    cfg.gating.min_retrieval_score = 0.0
+    agent = WakeSleepMemoryAgent(config=cfg, backend=MockLoRABackend())
+    try:
+        agent.memorize(
+            "1. The deployment region of Orion Lab is us-east-1.\n"
+            "2. The deployment region of Helios Grid is eu-central-1.",
+            chunk_idx=0,
+        )
+        mems = agent.db.list_memories(status=MemoryStatus.ACTIVE)
+        orion = next(m for m in mems if "orion" in m.entity_key)
+        agent.db.mark_consolidated([orion.memory_id], cycle=1)
+
+        # Querying consolidated Orion Lab should NOT inject unrelated active Helios Grid
+        hits_orion = agent.gate.retrieve("What is the deployment region of Orion Lab?", top_k=3)
+        assert hits_orion == []
+
+        # Querying active Helios Grid MUST still return Helios Grid
+        hits_helios = agent.gate.retrieve("What is the deployment region of Helios Grid?", top_k=3)
+        assert len(hits_helios) >= 1
+        assert "helios" in hits_helios[0].record.entity_key
+
+        # Online correction of Orion Lab deprecates consolidated v1 and makes v2 retrievable immediately
+        agent.memorize("3. The deployment region of Orion Lab is ap-southeast-1.", chunk_idx=1)
+        hits_orion_v2 = agent.gate.retrieve("What is the deployment region of Orion Lab?", top_k=3)
+        assert len(hits_orion_v2) >= 1
+        assert "ap-southeast-1" in hits_orion_v2[0].record.content
+    finally:
+        agent.db.close()

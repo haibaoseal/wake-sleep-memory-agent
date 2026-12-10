@@ -615,6 +615,8 @@ class HuggingFaceLoRABackend(BaseInferenceBackend):
             finally:
                 self.tokenizer.padding_side = orig_padding_side
                 self.tokenizer.pad_token = orig_pad_token
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
         return results
 
     def score_multiple_choice_batch(
@@ -667,6 +669,8 @@ class HuggingFaceLoRABackend(BaseInferenceBackend):
             finally:
                 self.tokenizer.padding_side = orig_padding_side
                 self.tokenizer.pad_token = orig_pad_token
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
         return results
 
 

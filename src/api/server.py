@@ -559,6 +559,7 @@ class WakeSleepService:
                 cycle=cycle,
                 mode="mock" if self.config.model.backend == "mock" else "peft",
                 previous_adapter=self.serving_adapter_path,
+                seed=self.config.project.seed,
             )
             decision = self.promoter.evaluate_and_promote(
                 agent=self.agent,
