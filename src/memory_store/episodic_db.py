@@ -89,10 +89,14 @@ class HashTextEmbedder(BaseEmbedder):
 class SentenceTransformerEmbedder(BaseEmbedder):
     """Dense semantic embedder backed by sentence-transformers."""
 
-    def __init__(self, model_name: str = "BAAI/bge-small-en-v1.5") -> None:
+    def __init__(
+        self,
+        model_name: str = "BAAI/bge-small-en-v1.5",
+        device: str | None = None,
+    ) -> None:
         from sentence_transformers import SentenceTransformer
 
-        self.model = SentenceTransformer(model_name)
+        self.model = SentenceTransformer(model_name, device=device)
         self.dim = int(self.model.get_sentence_embedding_dimension() or 384)
 
     def embed(self, text: str) -> list[float]:

@@ -1,5 +1,5 @@
 {
-  "git_commit": "unknown",
+  "git_commit": "3ab6f53",
   "seed": 42,
   "simulated": false,
   "backend": "hf",
@@ -15,7 +15,8 @@
   "model_window": 32768,
   "max_context_tokens": 37476,
   "long_context_executed": false,
-  "wake_phase": "retrieval_plus_state_machine",
+  "max_graph_hops": 4,
+  "wake_phase": "retrieval_plus_active_graph_state_machine_hops4",
   "results": [
     {
       "agent_name": "Pure RAG Baseline",
@@ -23,8 +24,8 @@
       "primary_metric_name": "substring_exact_match",
       "primary_metric_score": 2.0,
       "avg_model_chat_tokens": 256.0,
-      "avg_ttft_ms": 24.8,
-      "elapsed_sec": 25.87,
+      "avg_ttft_ms": 60.84,
+      "elapsed_sec": 63.76,
       "per_context": [
         {
           "sub_dataset": "factconsolidation_mh_6k",
@@ -42,20 +43,20 @@
       "agent_name": "Wake-Sleep Memory Agent",
       "num_queries": 200,
       "primary_metric_name": "substring_exact_match",
-      "primary_metric_score": 5.0,
-      "avg_model_chat_tokens": 272.2,
-      "avg_ttft_ms": 23.82,
-      "elapsed_sec": 31.41,
+      "primary_metric_score": 50.5,
+      "avg_model_chat_tokens": 293.9,
+      "avg_ttft_ms": 44.77,
+      "elapsed_sec": 56.94,
       "per_context": [
         {
           "sub_dataset": "factconsolidation_mh_6k",
           "num_queries": 100,
-          "official_primary_score_pct": 4.0
+          "official_primary_score_pct": 53.0
         },
         {
           "sub_dataset": "factconsolidation_mh_32k",
           "num_queries": 100,
-          "official_primary_score_pct": 6.0
+          "official_primary_score_pct": 48.0
         }
       ]
     }
