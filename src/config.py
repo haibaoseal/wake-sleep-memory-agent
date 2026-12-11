@@ -71,6 +71,9 @@ class GatingConfig(BaseModel):
     min_retrieval_score: float = 0.0
     max_graph_hops: int = 1
     max_context_tokens: int = 2048
+    enable_parametric_bridge: bool = False
+    parametric_bridge_template: str = "What system is known internally as {subject}?"
+    parametric_bridge_max_new_tokens: int = 16
 
 
 class LoRAConfig(BaseModel):

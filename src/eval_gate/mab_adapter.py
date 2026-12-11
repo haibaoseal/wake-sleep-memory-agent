@@ -122,8 +122,14 @@ class AgentResponse(BaseModel):
     memory_construction_time: float = 0.0
     query_time_len: float = 0.0
     ttft_ms: float = 0.0
+    e2e_ms: float = 0.0
     retrieved_count: int = 0
     active_lora_version: str = "base"
+    bridge_used: bool = False
+    bridge_subject: str | None = None
+    bridge_resolved: str | None = None
+    bridge_ttft_ms: float = 0.0
+    rewritten_query: str | None = None
 
     def to_mab_dict(self) -> dict[str, Any]:
         return {

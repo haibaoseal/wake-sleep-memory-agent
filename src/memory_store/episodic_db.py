@@ -192,8 +192,119 @@ class EpisodicMemoryDB:
             """
         )
         cur.execute("CREATE TABLE IF NOT EXISTS sleep_runs (cycle INTEGER PRIMARY KEY, decision TEXT)")
-        cur.execute("CREATE TABLE IF NOT EXISTS serving_adapter (slot INTEGER PRIMARY KEY, cycle INTEGER, version TEXT, path TEXT, base TEXT)")
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS serving_adapter (
+                slot INTEGER PRIMARY KEY,
+                cycle INTEGER,
+                version TEXT,
+                path TEXT,
+                base TEXT,
+                generation INTEGER NOT NULL DEFAULT 0
+            )
+            """
+        )
+        # Migrate pre-existing serving_adapter tables missing the `generation` column
+        cols = {
+            str(r[1])
+            for r in cur.execute("PRAGMA table_info(serving_adapter)").fetchall()
+        }
+        if "generation" not in cols:
+            cur.execute("ALTER TABLE serving_adapter ADD COLUMN generation INTEGER NOT NULL DEFAULT 0")
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS memory_entity_terms (
+                term TEXT NOT NULL,
+                memory_id TEXT NOT NULL,
+                is_entity_key INTEGER NOT NULL DEFAULT 1,
+                PRIMARY KEY (term, memory_id)
+            )
+            """
+        )
+        cur.execute(
+            "CREATE INDEX IF NOT EXISTS idx_memory_entity_terms_term "
+            "ON memory_entity_terms(term, is_entity_key)"
+        )
+        cur.execute(
+            "CREATE INDEX IF NOT EXISTS idx_memory_entity_terms_mid "
+            "ON memory_entity_terms(memory_id)"
+        )
         self._conn.commit()
+        self._backfill_entity_terms_if_needed()
+
+    _INDEX_STOPWORDS = frozenset(
+        {
+            "the", "of", "is", "in", "to", "for", "by", "on", "at", "an", "as",
+            "or", "be", "was", "were", "are", "has", "had", "have", "with", "from",
+            "that", "this", "it", "and", "not", "no", "currently", "now",
+        }
+    )
+
+    @classmethod
+    def _extract_index_terms(cls, text: str) -> list[str]:
+        """Extract normalized unigrams, adjacent bigrams, and CJK bigrams for B-Tree indexing."""
+        cleaned = re.sub(r"\s+", " ", re.sub(r"[^\w\s\-]", " ", text.lower())).strip()
+        if not cleaned:
+            return []
+        terms: list[str] = []
+        seen: set[str] = set()
+        raw_tokens = [
+            tok for tok in cleaned.split()
+            if len(tok) >= 2 and tok not in cls._INDEX_STOPWORDS
+        ]
+        for tok in raw_tokens:
+            if tok not in seen:
+                seen.add(tok)
+                terms.append(tok)
+            # CJK character bigrams for unspaced Chinese/Japanese phrases
+            if any("\u4e00" <= ch <= "\u9fff" for ch in tok) and len(tok) >= 2:
+                for i in range(len(tok) - 1):
+                    bg = tok[i : i + 2]
+                    if bg not in seen:
+                        seen.add(bg)
+                        terms.append(bg)
+        for i in range(len(raw_tokens) - 1):
+            bg = f"{raw_tokens[i]} {raw_tokens[i + 1]}"
+            if bg not in seen:
+                seen.add(bg)
+                terms.append(bg)
+        return terms
+
+    def _index_memory_terms_cur(
+        self,
+        cur: sqlite3.Cursor,
+        memory_id: str,
+        entity_key: str,
+        content: str,
+    ) -> None:
+        ek_terms = set(self._extract_index_terms(entity_key))
+        content_terms = set(self._extract_index_terms(content)) - ek_terms
+        rows = [(t, memory_id, 1) for t in ek_terms] + [(t, memory_id, 0) for t in content_terms]
+        if rows:
+            cur.executemany(
+                "INSERT OR REPLACE INTO memory_entity_terms (term, memory_id, is_entity_key) "
+                "VALUES (?, ?, ?)",
+                rows,
+            )
+
+    def _backfill_entity_terms_if_needed(self) -> None:
+        has_mem = self._conn.execute("SELECT 1 FROM memories LIMIT 1").fetchone()
+        if has_mem is None:
+            return
+        has_term = self._conn.execute("SELECT 1 FROM memory_entity_terms LIMIT 1").fetchone()
+        if has_term is not None:
+            return
+        self.rebuild_entity_index()
+
+    def rebuild_entity_index(self) -> int:
+        """Rebuild the SQLite inverted entity-term index from the memories table."""
+        rows = self._conn.execute("SELECT memory_id, entity_key, content FROM memories").fetchall()
+        with self._conn:
+            cur = self._conn.cursor()
+            cur.execute("DELETE FROM memory_entity_terms")
+            for r in rows:
+                self._index_memory_terms_cur(cur, str(r[0]), str(r[1]), str(r[2]))
+        return len(rows)
 
     def reserve_cycle(self) -> int:
         with self._conn:
@@ -214,20 +325,31 @@ class EpisodicMemoryDB:
         row = self._conn.execute("SELECT * FROM serving_adapter WHERE slot=1").fetchone()
         return row if isinstance(row, sqlite3.Row) else None
 
+    def serving_generation(self) -> int:
+        """Return the monotonic serving-version epoch (0 if no adapter has been published yet)."""
+        row = self._conn.execute(
+            "SELECT generation FROM serving_adapter WHERE slot=1"
+        ).fetchone()
+        if row is None or row[0] is None:
+            return 0
+        return int(row[0])
+
     def set_serving_adapter(
         self,
         cycle: int,
         version: str,
         path: str,
         base: str,
-    ) -> None:
-        """Persist the active serving adapter pointer (slot=1) atomically."""
+    ) -> int:
+        """Persist the active serving adapter pointer (slot=1) and increment its generation atomically."""
         with self._conn:
+            next_gen = self.serving_generation() + 1
             self._conn.execute(
-                "INSERT OR REPLACE INTO serving_adapter (slot, cycle, version, path, base) "
-                "VALUES (1, ?, ?, ?, ?)",
-                (cycle, version, path, base),
+                "INSERT OR REPLACE INTO serving_adapter (slot, cycle, version, path, base, generation) "
+                "VALUES (1, ?, ?, ?, ?, ?)",
+                (cycle, version, path, base, next_gen),
             )
+            return next_gen
 
     def reactivate_consolidated_memories(
         self,
@@ -312,6 +434,7 @@ class EpisodicMemoryDB:
     def reset(self) -> None:
         """Clear all memories and transition logs (used between benchmark episodes)."""
         cur = self._conn.cursor()
+        cur.execute("DELETE FROM memory_entity_terms")
         cur.execute("DELETE FROM memories")
         cur.execute("DELETE FROM state_transitions")
         cur.execute("DELETE FROM serving_adapter")
@@ -420,6 +543,7 @@ class EpisodicMemoryDB:
                     json.dumps(record.metadata, ensure_ascii=False),
                 ),
             )
+            self._index_memory_terms_cur(cur, record.memory_id, record.entity_key, record.content)
             self._log_transition_cur(
                 cur,
                 memory_id=record.memory_id,
@@ -582,9 +706,11 @@ class EpisodicMemoryDB:
         if not memory_ids:
             if adapter is not None:
                 with self._conn:
+                    next_gen = self.serving_generation() + 1
                     self._conn.execute(
-                        "INSERT OR REPLACE INTO serving_adapter VALUES (1, ?, ?, ?, ?)",
-                        (cycle, *adapter),
+                        "INSERT OR REPLACE INTO serving_adapter (slot, cycle, version, path, base, generation) "
+                        "VALUES (1, ?, ?, ?, ?, ?)",
+                        (cycle, *adapter, next_gen),
                     )
             return []
 
@@ -634,7 +760,12 @@ class EpisodicMemoryDB:
                     points=[_memory_id_to_point_id(mid) for mid in promoted],
                 )
             if adapter is not None:
-                cur.execute("INSERT OR REPLACE INTO serving_adapter VALUES (1, ?, ?, ?, ?)", (cycle, *adapter))
+                next_gen = self.serving_generation() + 1
+                cur.execute(
+                    "INSERT OR REPLACE INTO serving_adapter (slot, cycle, version, path, base, generation) "
+                    "VALUES (1, ?, ?, ?, ?, ?)",
+                    (cycle, *adapter, next_gen),
+                )
         return promoted
 
     # --- Vector Search & Queries ---
@@ -698,7 +829,7 @@ class EpisodicMemoryDB:
         allowed_statuses: list[MemoryStatus] | None = None,
         limit: int = 16,
     ) -> list[MemoryRecord]:
-        """Fast SQLite lookup of non-deprecated memories whose entity_key mentions `mention`."""
+        """O(log N) B-Tree indexed SQLite lookup of non-deprecated memories mentioning `mention`."""
         cleaned = re.sub(r"\s+", " ", re.sub(r"[^\w\s\-]", " ", mention.lower())).strip()
         if len(cleaned) < 2:
             return []
@@ -706,15 +837,44 @@ class EpisodicMemoryDB:
         status_vals = [s.value for s in statuses]
         placeholders = ",".join("?" for _ in status_vals)
         pat = f"%{cleaned}%"
+
+        terms = self._extract_index_terms(cleaned)
+        if not terms:
+            rows = self._conn.execute(
+                f"""
+                SELECT * FROM memories
+                WHERE status IN ({placeholders})
+                  AND (entity_key LIKE ? OR LOWER(content) LIKE ?)
+                ORDER BY CASE WHEN entity_key LIKE ? THEN 0 ELSE 1 END, timestamp DESC
+                LIMIT ?
+                """,
+                (*status_vals, pat, pat, pat, limit),
+            ).fetchall()
+            return [self._row_to_record(r) for r in rows]
+
+        # Choose the rarest indexed term (preferring bigrams) so SQLite seeks only tiny posting lists
+        bigrams = [t for t in terms if " " in t]
+        probe_terms = bigrams if bigrams else terms
+        t_ph = ",".join("?" for _ in probe_terms)
+        freq_rows = self._conn.execute(
+            f"SELECT term, COUNT(*) AS cnt FROM memory_entity_terms WHERE term IN ({t_ph}) GROUP BY term ORDER BY cnt ASC LIMIT 1",
+            tuple(probe_terms),
+        ).fetchall()
+        if not freq_rows:
+            return []
+        anchor_term = str(freq_rows[0][0])
+
         rows = self._conn.execute(
             f"""
-            SELECT * FROM memories
-            WHERE status IN ({placeholders})
-              AND (entity_key LIKE ? OR LOWER(content) LIKE ?)
-            ORDER BY CASE WHEN entity_key LIKE ? THEN 0 ELSE 1 END, timestamp DESC
+            SELECT m.* FROM memory_entity_terms t
+            JOIN memories m ON m.memory_id = t.memory_id
+            WHERE t.term = ?
+              AND m.status IN ({placeholders})
+              AND (m.entity_key LIKE ? OR LOWER(m.content) LIKE ?)
+            ORDER BY t.is_entity_key DESC, m.timestamp DESC
             LIMIT ?
             """,
-            (*status_vals, pat, pat, pat, limit),
+            (anchor_term, *status_vals, pat, pat, limit),
         ).fetchall()
         return [self._row_to_record(r) for r in rows]
 

@@ -16,6 +16,7 @@ Supports two gate modes (configurable via `EvalGateConfig.gate_mode`):
 from __future__ import annotations
 
 import logging
+from threading import Event
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -132,6 +133,8 @@ class ShadowPromoter:
         sub_dataset: str = "factconsolidation_sh_6k",
         bypass_gate: bool = False,
         precomputed_base_regression: Any | None = None,
+        expected_generation: int | None = None,
+        cancel_event: Event | None = None,
     ) -> PromotionDecision:
         """Run shadow evaluation on `candidate`; promote or roll back."""
         serving_backend = agent.backend
@@ -195,16 +198,43 @@ class ShadowPromoter:
                 regression_ok = gen_drop < self.config.max_general_regression_drop
 
             unconsolidated_ids: list[str] = []
+            cancelled = False
+            generation_drifted = False
+            current_generation = 0
             with agent.state_lock:
+                cancelled = bool(cancel_event is not None and cancel_event.is_set())
+                current_generation = agent.db.serving_generation()
+                generation_drifted = (
+                    expected_generation is not None
+                    and current_generation != expected_generation
+                )
                 stale_targets = any(
                     (record := agent.db.get_memory(mid)) is None
                     or record.status != MemoryStatus.ACTIVE
                     for mid in candidate.trained_memory_ids
                 )
-                superseded = agent.backend is not serving_backend
+                superseded = (agent.backend is not serving_backend) or generation_drifted
                 should_promote = (bypass_gate or (gain_ok and regression_ok)) and not (
-                    stale_targets or superseded
+                    stale_targets or superseded or cancelled
                 )
+                if generation_drifted:
+                    agent.db.audit.append(
+                        event_type="sleep.stale_generation_aborted",
+                        entity_id=candidate.version,
+                        actor="shadow_promoter",
+                        payload={
+                            "expected_generation": expected_generation,
+                            "current_generation": current_generation,
+                            "active_version": agent.backend.active_lora_version,
+                        },
+                    )
+                if cancelled:
+                    agent.db.audit.append(
+                        event_type="sleep.job_cancelled_before_publish",
+                        entity_id=candidate.version,
+                        actor="shadow_promoter",
+                        payload={"active_version": agent.backend.active_lora_version},
+                    )
                 if should_promote:
                     serving_meta = None
                     if not isinstance(shadow_backend, MockLoRABackend):
@@ -292,7 +322,14 @@ class ShadowPromoter:
             logger.info("[Cycle %d] PROMOTED %s: %s", candidate.cycle, candidate.version, reason)
         else:
             reasons: list[str] = []
-            if superseded:
+            if cancelled:
+                reasons.append("sleep job cancelled before publication")
+            if generation_drifted:
+                reasons.append(
+                    f"serving generation drifted during sleep "
+                    f"(expected={expected_generation}, current={current_generation})"
+                )
+            elif superseded:
                 reasons.append("serving adapter changed during evaluation")
             if stale_targets:
                 reasons.append("training memories changed during evaluation")

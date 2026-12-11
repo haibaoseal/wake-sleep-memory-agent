@@ -82,18 +82,31 @@ class AdapterRegistry:
             self._conn.close()
 
     def _sync_serving_adapter_cur(self, target: AdapterRecord) -> None:
-        """Keep `serving_adapter` table synchronized when it exists in the same SQLite DB."""
+        """Keep `serving_adapter` table synchronized and increment its generation atomically."""
         tbl = self._conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='serving_adapter'"
         ).fetchone()
         if tbl is None:
             return
         cycle = int(target.gate_report.get("cycle", 0)) if isinstance(target.gate_report, dict) else 0
-        self._conn.execute(
-            "INSERT OR REPLACE INTO serving_adapter (slot, cycle, version, path, base) "
-            "VALUES (1, ?, ?, ?, ?)",
-            (cycle, target.version, target.adapter_path, target.base_model),
-        )
+        cols = {
+            str(r[1])
+            for r in self._conn.execute("PRAGMA table_info(serving_adapter)").fetchall()
+        }
+        if "generation" in cols:
+            row = self._conn.execute("SELECT generation FROM serving_adapter WHERE slot=1").fetchone()
+            next_gen = (int(row[0]) if row is not None and row[0] is not None else 0) + 1
+            self._conn.execute(
+                "INSERT OR REPLACE INTO serving_adapter (slot, cycle, version, path, base, generation) "
+                "VALUES (1, ?, ?, ?, ?, ?)",
+                (cycle, target.version, target.adapter_path, target.base_model, next_gen),
+            )
+        else:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO serving_adapter (slot, cycle, version, path, base) "
+                "VALUES (1, ?, ?, ?, ?)",
+                (cycle, target.version, target.adapter_path, target.base_model),
+            )
 
     def register(self, rec: AdapterRecord) -> AdapterRecord:
         with self._conn:

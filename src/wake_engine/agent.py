@@ -807,6 +807,75 @@ class WakeSleepMemoryAgent(BaseMemoryAgent):
             learned_knowledge=learned_knowledge,
         )
 
+    _BRIDGE_PREP_ENTITY_RE = re.compile(
+        r"\b(?:of|for|by|about|regarding|in)\s+([A-Z][A-Za-z0-9\-]+(?:\s+[A-Z][A-Za-z0-9\-]+)*)"
+    )
+    _BRIDGE_CAP_PHRASE_RE = re.compile(r"\b([A-Z][A-Za-z0-9\-]+(?:\s+[A-Z][A-Za-z0-9\-]+)+)\b")
+    _BRIDGE_CJK_QUOTED_RE = re.compile(r"[《「“\"]([^《》「」“”\"]{2,32})[》」”\"]")
+    _BRIDGE_REFUSAL_MARKERS = (
+        "unknown",
+        "not provided",
+        "no information",
+        "i cannot",
+        "i don't know",
+        "sorry",
+        "n/a",
+        "none",
+        "无法",
+        "未知",
+        "不确定",
+    )
+
+    @classmethod
+    def extract_bridge_subject(cls, question: str) -> str | None:
+        """Zero-oracle extraction of the candidate subject entity from a raw user query."""
+        m = cls._BRIDGE_PREP_ENTITY_RE.search(question)
+        if m:
+            cand = m.group(1).strip(" ?.,;:")
+            if len(cand) >= 2:
+                return cand
+        cjk = cls._BRIDGE_CJK_QUOTED_RE.search(question)
+        if cjk:
+            cand = cjk.group(1).strip()
+            if len(cand) >= 2:
+                return cand
+        for cap in cls._BRIDGE_CAP_PHRASE_RE.findall(question):
+            cand = str(cap).strip(" ?.,;:")
+            first = cand.split()[0].lower()
+            if first not in {"what", "which", "who", "where", "when", "please", "based", "tell"}:
+                return cand
+        return None
+
+    def _resolve_parametric_bridge(
+        self,
+        backend: BaseInferenceBackend,
+        question: str,
+    ) -> tuple[str | None, str | None, str, float]:
+        """Resolve a consolidated Hop-1 entity alias via the active LoRA adapter (zero DB lookups)."""
+        subject = self.extract_bridge_subject(question)
+        if not subject:
+            return None, None, question, 0.0
+        bridge_prompt = self.config.gating.parametric_bridge_template.format(subject=subject)
+        raw_resolved, _, bridge_ttft_ms = backend.generate(
+            bridge_prompt,
+            max_new_tokens=self.config.gating.parametric_bridge_max_new_tokens,
+        )
+        cleaned = (
+            raw_resolved.strip().splitlines()[0].strip(" .,:;\"'“”`")
+            if raw_resolved.strip()
+            else ""
+        )
+        lowered = cleaned.lower()
+        if (
+            not cleaned
+            or len(cleaned) > 64
+            or lowered == subject.lower()
+            or any(marker in lowered for marker in self._BRIDGE_REFUSAL_MARKERS)
+        ):
+            return subject, None, question, bridge_ttft_ms
+        rewritten = question.replace(subject, cleaned)
+        return subject, cleaned, rewritten, bridge_ttft_ms
+
     def _build_prompt(
         self,
         question: str,
@@ -825,21 +894,39 @@ class WakeSleepMemoryAgent(BaseMemoryAgent):
         prompt_template: str,
         context_id: int = 0,
         query_id: int = 0,
+        use_parametric_bridge: bool | None = None,
     ) -> AgentResponse:
-        """Two-pass gated inference: active-only first, consolidated fallback on low confidence."""
+        """Gated CLS inference: optional parametric bridge -> active-only retrieval -> consolidated fallback."""
         t0 = time.perf_counter()
+
+        with self.state_lock:
+            backend = self.backend
+        bridge_enabled = (
+            self.config.gating.enable_parametric_bridge
+            if use_parametric_bridge is None
+            else bool(use_parametric_bridge)
+        )
+        bridge_used = False
+        bridge_subject: str | None = None
+        bridge_resolved: str | None = None
+        bridge_ttft_ms = 0.0
+        effective_question = question
+        if bridge_enabled and backend.active_lora_version != "base":
+            bridge_subject, bridge_resolved, effective_question, bridge_ttft_ms = (
+                self._resolve_parametric_bridge(backend, question)
+            )
+            bridge_used = bridge_resolved is not None
 
         # Pass 1: Active-only retrieval (consolidated memories filtered out -> slim prompt!)
         with self.state_lock:
-            backend = self.backend
             retrieved = self.gate.retrieve(
-                query=question,
+                query=effective_question,
                 top_k=self.config.memory_store.top_k,
                 model_confidence=1.0,
                 allow_consolidated_fallback=False,
             )
-        prompt = self._build_prompt(question, prompt_template, retrieved)
-        output, confidence, ttft_ms = backend.generate(
+        prompt = self._build_prompt(effective_question, prompt_template, retrieved)
+        output, confidence, answer_ttft_ms = backend.generate(
             prompt, max_new_tokens=self.config.model.max_new_tokens
         )
 
@@ -847,7 +934,7 @@ class WakeSleepMemoryAgent(BaseMemoryAgent):
         if confidence < self.config.gating.uncertainty_fallback_threshold:
             with self.state_lock:
                 fallback_retrieved = self.gate.retrieve(
-                    query=question,
+                    query=effective_question,
                     top_k=self.config.memory_store.top_k,
                     model_confidence=confidence,
                     allow_consolidated_fallback=True,
@@ -855,17 +942,25 @@ class WakeSleepMemoryAgent(BaseMemoryAgent):
             if fallback_retrieved != retrieved and any(item.is_fallback for item in fallback_retrieved):
                 self.fallback_triggers += 1
                 retrieved = fallback_retrieved
-                prompt = self._build_prompt(question, prompt_template, retrieved)
-                output, confidence, ttft_ms = backend.generate(
+                prompt = self._build_prompt(effective_question, prompt_template, retrieved)
+                output, confidence, answer_ttft_ms = backend.generate(
                     prompt, max_new_tokens=self.config.model.max_new_tokens
                 )
 
+        elapsed_sec = time.perf_counter() - t0
+        total_ttft_ms = bridge_ttft_ms + answer_ttft_ms if bridge_used else answer_ttft_ms
         return AgentResponse(
             output=output,
             input_len=count_tokens_fast(prompt),
             output_len=count_tokens_fast(output),
-            query_time_len=time.perf_counter() - t0,
-            ttft_ms=ttft_ms,
+            query_time_len=elapsed_sec,
+            ttft_ms=total_ttft_ms,
+            e2e_ms=round(elapsed_sec * 1000.0, 2),
             retrieved_count=len(retrieved),
             active_lora_version=backend.active_lora_version,
+            bridge_used=bridge_used,
+            bridge_subject=bridge_subject,
+            bridge_resolved=bridge_resolved,
+            bridge_ttft_ms=round(bridge_ttft_ms, 2),
+            rewritten_query=effective_question if bridge_used else None,
         )

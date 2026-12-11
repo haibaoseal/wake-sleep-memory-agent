@@ -9,7 +9,7 @@ import os
 import time
 import uuid
 from pathlib import Path
-from threading import Lock
+from threading import Event, Lock, Thread
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
@@ -39,27 +39,46 @@ class MetricsCollector:
     """Thread-safe Prometheus text-format metrics collector."""
 
     TTFT_BUCKETS = (10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0)
+    E2E_BUCKETS = (10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2500.0)
 
     def __init__(self) -> None:
         self._lock = Lock()
         self.requests_total: int = 0
         self.retrieved_memories_total: int = 0
+        self.parametric_bridge_hits_total: int = 0
         self.gate_promotions_total: int = 0
         self.gate_rejections_total: int = 0
         self.oom_rollbacks_total: int = 0
         self.ttft_count: int = 0
         self.ttft_sum: float = 0.0
         self.ttft_buckets: dict[float, int] = {b: 0 for b in self.TTFT_BUCKETS}
+        self.e2e_count: int = 0
+        self.e2e_sum: float = 0.0
+        self.e2e_buckets: dict[float, int] = {b: 0 for b in self.E2E_BUCKETS}
 
-    def observe_query(self, retrieved_count: int, ttft_ms: float) -> None:
+    def observe_query(
+        self,
+        retrieved_count: int,
+        ttft_ms: float,
+        e2e_ms: float | None = None,
+        bridge_used: bool = False,
+    ) -> None:
+        e2e_val = ttft_ms if e2e_ms is None else e2e_ms
         with self._lock:
             self.requests_total += 1
             self.retrieved_memories_total += retrieved_count
+            if bridge_used:
+                self.parametric_bridge_hits_total += 1
             self.ttft_count += 1
             self.ttft_sum += ttft_ms
             for b in self.TTFT_BUCKETS:
                 if ttft_ms <= b:
                     self.ttft_buckets[b] += 1
+            self.e2e_count += 1
+            self.e2e_sum += e2e_val
+            for b in self.E2E_BUCKETS:
+                if e2e_val <= b:
+                    self.e2e_buckets[b] += 1
 
     def record_gate(self, promoted: bool) -> None:
         with self._lock:
@@ -90,6 +109,9 @@ class MetricsCollector:
                 "# HELP ws_retrieved_memories_total Total episodic memories injected into prompts",
                 "# TYPE ws_retrieved_memories_total counter",
                 f"ws_retrieved_memories_total {self.retrieved_memories_total}",
+                "# HELP ws_parametric_bridge_hits_total Total online queries rewritten via LoRA parametric bridge",
+                "# TYPE ws_parametric_bridge_hits_total counter",
+                f"ws_parametric_bridge_hits_total {self.parametric_bridge_hits_total}",
                 "# HELP ws_gate_promotions_total Total LoRA adapters promoted by shadow gate",
                 "# TYPE ws_gate_promotions_total counter",
                 f"ws_gate_promotions_total {self.gate_promotions_total}",
@@ -116,6 +138,13 @@ class MetricsCollector:
             lines.append(f'ws_ttft_ms_bucket{{le="+Inf"}} {self.ttft_count}')
             lines.append(f"ws_ttft_ms_sum {self.ttft_sum:.3f}")
             lines.append(f"ws_ttft_ms_count {self.ttft_count}")
+            lines.append("# HELP ws_e2e_ms End-to-end query request latency histogram in milliseconds")
+            lines.append("# TYPE ws_e2e_ms histogram")
+            for b in self.E2E_BUCKETS:
+                lines.append(f'ws_e2e_ms_bucket{{le="{b:g}"}} {self.e2e_buckets[b]}')
+            lines.append(f'ws_e2e_ms_bucket{{le="+Inf"}} {self.e2e_count}')
+            lines.append(f"ws_e2e_ms_sum {self.e2e_sum:.3f}")
+            lines.append(f"ws_e2e_ms_count {self.e2e_count}")
             return "\n".join(lines) + "\n"
 
 
@@ -140,6 +169,10 @@ class IngestResponse(BaseModel):
 class QueryRequest(BaseModel):
     question: str
     sub_dataset: str = "factconsolidation_sh_6k"
+    use_parametric_bridge: bool | None = Field(
+        default=None,
+        description="Override config.gating.enable_parametric_bridge for this request",
+    )
 
 
 class QueryResponse(BaseModel):
@@ -147,14 +180,31 @@ class QueryResponse(BaseModel):
     input_len: int
     output_len: int
     ttft_ms: float
+    e2e_ms: float = 0.0
     retrieved_count: int
     active_lora_version: str
+    bridge_used: bool = False
+    bridge_subject: str | None = None
+    bridge_resolved: str | None = None
+    bridge_ttft_ms: float = 0.0
+    rewritten_query: str | None = None
 
 
 class SleepTriggerRequest(BaseModel):
     replay_ratio: float | None = Field(default=None, ge=0.0, description="Override configured replay_ratio")
     sub_dataset: str = "factconsolidation_sh_6k"
     bypass_gate: bool = False
+    async_mode: bool = Field(
+        default=False,
+        description="When true, run consolidation asynchronously in a background thread",
+    )
+
+
+class SleepJobAcceptedResponse(BaseModel):
+    job_id: str
+    status: str
+    base_generation: int
+    poll_url: str
 
 
 class SleepTriggerResponse(BaseModel):
@@ -165,6 +215,7 @@ class SleepTriggerResponse(BaseModel):
     train_loss: float
     status_counts: dict[str, int]
     active_lora_version: str
+    serving_generation: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -201,6 +252,9 @@ class WakeSleepService:
         self.serving_adapter_path: str | None = None
         self.sleep_cycle_counter: int = 0
         self._sleep_lock = Lock()
+        self._cancel_events: dict[str, Event] = {}
+        self._cancel_lock = Lock()
+        self._sleep_threads: dict[str, Thread] = {}
         self._restore_published_state()
 
     @staticmethod
@@ -323,7 +377,7 @@ class WakeSleepService:
             else:
                 rec = self.registry.promote(version, actor=actor)
 
-            self.agent.db.set_serving_adapter(
+            new_gen = self.agent.db.set_serving_adapter(
                 cycle=target_cycle,
                 version=target.version,
                 path=target.adapter_path,
@@ -375,6 +429,7 @@ class WakeSleepService:
 
             return {
                 **rec.model_dump(),
+                "serving_generation": new_gen,
                 "loaded_adapter": self.agent.backend.get_loaded_adapter_info(),
                 "reactivated_memory_ids": reactivated_ids,
             }
@@ -485,32 +540,44 @@ class WakeSleepService:
             }
 
     def query(self, req: QueryRequest) -> QueryResponse:
+        t0 = time.perf_counter()
         self.sync_serving_adapter_from_db()
         tmpl = self.adapter.get_prompt_template(req.sub_dataset, "query", "rag")
-        resp = self.agent.query(req.question, tmpl)
-        self.metrics.observe_query(resp.retrieved_count, resp.ttft_ms)
+        resp = self.agent.query(
+            req.question,
+            tmpl,
+            use_parametric_bridge=req.use_parametric_bridge,
+        )
+        e2e_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        self.metrics.observe_query(
+            resp.retrieved_count,
+            resp.ttft_ms,
+            e2e_ms=e2e_ms,
+            bridge_used=resp.bridge_used,
+        )
         return QueryResponse(
             answer=resp.output,
             input_len=resp.input_len,
             output_len=resp.output_len,
             ttft_ms=round(resp.ttft_ms, 2),
+            e2e_ms=e2e_ms,
             retrieved_count=resp.retrieved_count,
             active_lora_version=resp.active_lora_version,
+            bridge_used=resp.bridge_used,
+            bridge_subject=resp.bridge_subject,
+            bridge_resolved=resp.bridge_resolved,
+            bridge_ttft_ms=resp.bridge_ttft_ms,
+            rewritten_query=resp.rewritten_query,
         )
 
-    def trigger_sleep(self, req: SleepTriggerRequest) -> SleepTriggerResponse:
+    def _prepare_sleep_job(
+        self, req: SleepTriggerRequest
+    ) -> tuple[Any, list[Any], RegressionEvaluator, float, int, Event]:
         if req.bypass_gate and self.config.model.backend != "mock":
             raise HTTPException(422, "Gate bypass is available only for mock ablations")
-        if not self._sleep_lock.acquire(blocking=False):
-            raise HTTPException(409, "A sleep cycle is already running")
-        try:
-            return self._run_sleep(req)
-        finally:
-            self._sleep_lock.release()
-
-    def _run_sleep(self, req: SleepTriggerRequest) -> SleepTriggerResponse:
         with self.agent.state_lock:
             active_mems = self.agent.db.list_memories(status=MemoryStatus.ACTIVE)
+            base_generation = self.agent.db.serving_generation()
         if not active_mems:
             raise HTTPException(409, "No active memories to consolidate")
 
@@ -539,6 +606,106 @@ class WakeSleepService:
         except RuntimeError as exc:
             raise HTTPException(409, str(exc)) from exc
 
+        cancel_event = Event()
+        with self._cancel_lock:
+            self._cancel_events[job.job_id] = cancel_event
+        return job, active_mems, reg_eval, ratio, base_generation, cancel_event
+
+    def submit_sleep_job(self, req: SleepTriggerRequest) -> SleepJobAcceptedResponse:
+        """Start an asynchronous non-blocking Sleep consolidation job (HTTP 202 Accepted)."""
+        if not self._sleep_lock.acquire(blocking=False):
+            raise HTTPException(409, "A sleep cycle is already running")
+        try:
+            job, active_mems, reg_eval, ratio, base_gen, cancel_event = self._prepare_sleep_job(req)
+        except Exception:
+            self._sleep_lock.release()
+            raise
+
+        def _worker() -> None:
+            try:
+                self._execute_sleep_job(
+                    req=req,
+                    job=job,
+                    active_mems=active_mems,
+                    reg_eval=reg_eval,
+                    ratio=ratio,
+                    base_generation=base_gen,
+                    cancel_event=cancel_event,
+                )
+            except Exception as exc:
+                logger.warning("Async sleep job %s terminated with error: %s", job.job_id, exc)
+            finally:
+                with self._cancel_lock:
+                    self._cancel_events.pop(job.job_id, None)
+                    self._sleep_threads.pop(job.job_id, None)
+                self._sleep_lock.release()
+
+        worker = Thread(target=_worker, name=f"sleep-{job.job_id}", daemon=True)
+        with self._cancel_lock:
+            self._sleep_threads[job.job_id] = worker
+        worker.start()
+        return SleepJobAcceptedResponse(
+            job_id=job.job_id,
+            status=job.status.value,
+            base_generation=base_gen,
+            poll_url=f"/v1/sleep/jobs/{job.job_id}",
+        )
+
+    def cancel_sleep_job(self, job_id: str) -> dict[str, Any]:
+        """Cancel a queued or running Sleep job and prevent stale adapter publication."""
+        with self._cancel_lock:
+            ev = self._cancel_events.get(job_id)
+            if ev is not None:
+                ev.set()
+        cancelled = self.job_queue.cancel(job_id)
+        job = self.job_queue.get(job_id)
+        if job is None:
+            raise HTTPException(404, f"Sleep job not found: {job_id}")
+        if cancelled:
+            self.agent.db.audit.append(
+                event_type="sleep.job_cancelled",
+                entity_id=job_id,
+                actor="api",
+                payload={"active_lora_version": self.agent.backend.active_lora_version},
+            )
+        return {
+            "job_id": job_id,
+            "cancelled": cancelled,
+            "status": job.status.value,
+            "error": job.error,
+        }
+
+    def trigger_sleep(self, req: SleepTriggerRequest) -> SleepTriggerResponse:
+        if not self._sleep_lock.acquire(blocking=False):
+            raise HTTPException(409, "A sleep cycle is already running")
+        try:
+            job, active_mems, reg_eval, ratio, base_gen, cancel_event = self._prepare_sleep_job(req)
+            try:
+                return self._execute_sleep_job(
+                    req=req,
+                    job=job,
+                    active_mems=active_mems,
+                    reg_eval=reg_eval,
+                    ratio=ratio,
+                    base_generation=base_gen,
+                    cancel_event=cancel_event,
+                )
+            finally:
+                with self._cancel_lock:
+                    self._cancel_events.pop(job.job_id, None)
+        finally:
+            self._sleep_lock.release()
+
+    def _execute_sleep_job(
+        self,
+        req: SleepTriggerRequest,
+        job: Any,
+        active_mems: list[Any],
+        reg_eval: RegressionEvaluator,
+        ratio: float,
+        base_generation: int,
+        cancel_event: Event,
+    ) -> SleepTriggerResponse:
         cycle = self.agent.db.reserve_cycle()
         self.sleep_cycle_counter = cycle
         try:
@@ -567,33 +734,40 @@ class WakeSleepService:
                 target_memories=active_mems,
                 sub_dataset=req.sub_dataset,
                 bypass_gate=req.bypass_gate,
+                expected_generation=base_generation,
+                cancel_event=cancel_event,
             )
             self.agent.db.record_decision(cycle, decision.model_dump_json())
             self.metrics.record_gate(decision.promoted)
 
-            self.registry.register(
-                AdapterRecord(
-                    version=train_result.version,
-                    parent_version=train_result.parent_version,
-                    adapter_path=train_result.adapter_path,
-                    base_model=self.config.model.base_model_name_or_path,
-                    precision=train_result.precision,
-                    data_sha256=train_result.data_sha256,
-                    git_commit=train_result.git_commit,
-                    gate_report=decision.model_dump(),
-                    publisher="shadow_promoter",
-                    is_active=decision.promoted,
+            with self.agent.state_lock:
+                self.registry.register(
+                    AdapterRecord(
+                        version=train_result.version,
+                        parent_version=train_result.parent_version,
+                        adapter_path=train_result.adapter_path,
+                        base_model=self.config.model.base_model_name_or_path,
+                        precision=train_result.precision,
+                        data_sha256=train_result.data_sha256,
+                        git_commit=train_result.git_commit,
+                        gate_report=decision.model_dump(),
+                        publisher="shadow_promoter",
+                        is_active=decision.promoted,
+                    )
                 )
-            )
-            if decision.promoted:
-                self.registry.promote(train_result.version, actor="shadow_promoter")
-                self.agent.db.set_serving_adapter(
-                    cycle=cycle,
-                    version=train_result.version,
-                    path=train_result.adapter_path,
-                    base=self.config.model.base_model_name_or_path,
-                )
-                self.serving_adapter_path = train_result.adapter_path
+                if decision.promoted:
+                    self.registry.promote(train_result.version, actor="shadow_promoter")
+                    if self.agent.db.serving_generation() == base_generation:
+                        self.agent.db.set_serving_adapter(
+                            cycle=cycle,
+                            version=train_result.version,
+                            path=train_result.adapter_path,
+                            base=self.config.model.base_model_name_or_path,
+                        )
+                    self.serving_adapter_path = train_result.adapter_path
+                cur_gen = self.agent.db.serving_generation()
+                status_counts = self.agent.db.count_by_status()
+                active_ver = self.agent.backend.active_lora_version
 
             resp = SleepTriggerResponse(
                 job_id=job.job_id,
@@ -601,10 +775,12 @@ class WakeSleepService:
                 episodic_samples=mixed.episodic_count,
                 anchor_samples=mixed.anchor_count,
                 train_loss=train_result.train_loss,
-                status_counts=self.agent.db.count_by_status(),
-                active_lora_version=self.agent.backend.active_lora_version,
+                status_counts=status_counts,
+                active_lora_version=active_ver,
+                serving_generation=cur_gen,
             )
-            self.job_queue.complete(job.job_id, decision.model_dump())
+            if not cancel_event.is_set():
+                self.job_queue.complete(job.job_id, decision.model_dump())
             return resp
         except MemoryError as exc:
             self.metrics.record_oom()
@@ -728,6 +904,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                 "backend": service.config.model.backend,
                 "model": service.config.model.base_model_name_or_path,
                 "active_lora_version": service.agent.backend.active_lora_version,
+                "serving_generation": service.agent.db.serving_generation(),
                 "current_cycle": service.agent.current_cycle,
                 "memory_status_counts": service.agent.db.count_by_status(),
                 "fallback_triggers": service.agent.fallback_triggers,
@@ -784,10 +961,41 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
 
     # --- Sleep & Registry & Audit Routes ---
 
-    @app.post("/v1/sleep/trigger", response_model=SleepTriggerResponse, dependencies=[Depends(_verify_api_key)])
-    @app.post("/sleep/trigger", response_model=SleepTriggerResponse, dependencies=[Depends(_verify_api_key)])
-    def sleep_trigger(req: SleepTriggerRequest) -> SleepTriggerResponse:
+    @app.post(
+        "/v1/sleep/trigger",
+        response_model=SleepTriggerResponse | SleepJobAcceptedResponse,
+        dependencies=[Depends(_verify_api_key)],
+    )
+    @app.post(
+        "/sleep/trigger",
+        response_model=SleepTriggerResponse | SleepJobAcceptedResponse,
+        dependencies=[Depends(_verify_api_key)],
+    )
+    def sleep_trigger(req: SleepTriggerRequest) -> Any:
+        if req.async_mode:
+            accepted = service.submit_sleep_job(req)
+            return JSONResponse(status_code=202, content=accepted.model_dump())
         return service.trigger_sleep(req)
+
+    @app.post(
+        "/v1/sleep/jobs",
+        response_model=SleepJobAcceptedResponse,
+        status_code=202,
+        dependencies=[Depends(_verify_api_key)],
+    )
+    def create_sleep_job(req: SleepTriggerRequest) -> SleepJobAcceptedResponse:
+        return service.submit_sleep_job(req)
+
+    @app.get("/v1/sleep/jobs/{job_id}", dependencies=[Depends(_verify_api_key)])
+    def get_sleep_job(job_id: str) -> dict[str, Any]:
+        job = service.job_queue.get(job_id)
+        if job is None:
+            raise HTTPException(404, f"Sleep job not found: {job_id}")
+        return job.model_dump()
+
+    @app.post("/v1/sleep/jobs/{job_id}/cancel", dependencies=[Depends(_verify_api_key)])
+    def cancel_sleep_job(job_id: str) -> dict[str, Any]:
+        return service.cancel_sleep_job(job_id)
 
     @app.get("/v1/sleep/history", dependencies=[Depends(_verify_api_key)])
     @app.get("/sleep/history", dependencies=[Depends(_verify_api_key)])
