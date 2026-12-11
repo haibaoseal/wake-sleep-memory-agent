@@ -23,6 +23,7 @@ import argparse
 import gc
 import hashlib
 import json
+import re
 import statistics
 import tempfile
 import time
@@ -83,7 +84,10 @@ def run_a9_mlp_vs_attn_lora(
 ) -> dict[str, Any]:
     """Compare Attention LoRA vs MLP LoRA vs Upper-Mid MLP LoRA (merged) vs Retrieval+SM on 1.5B."""
     adapter = MABAdapter(cfg.project.third_party_mab_dir)
-    tmpl = adapter.get_prompt_template("factconsolidation_sh_6k", "query", "rag")
+    # Clean unified prompt template: non-empty retrieval prepends [Episodic Memory],
+    # while zero-retrieval parametric LoRA receives the bare held-out question directly
+    # without contradictory 150-token MAB "Knowledge Pool" instructions.
+    clean_tmpl = "{question}"
     reg_eval = RegressionEvaluator.from_jsonl("evals/regression_v1.jsonl", max_items=reg_items)
     sd_path = Path("evals/self_distill_anchors_qwen15b.jsonl")
     sd_sha = hashlib.sha256(sd_path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
@@ -129,7 +133,7 @@ def run_a9_mlp_vs_attn_lora(
         for _ in seeds:
             hits, ttfts, toks = 0, [], []
             for idx, ex in enumerate(held_out_ref):
-                resp = ws_base.query(ex.instruction, tmpl, context_id=0, query_id=idx)
+                resp = ws_base.query(ex.instruction, clean_tmpl, context_id=0, query_id=idx)
                 sc, _ = adapter.score_prediction(resp, [ex.output], "factconsolidation_sh_6k")
                 hits += int(sc.get("substring_exact_match", 0.0) >= 1.0)
                 ttfts.append(resp.ttft_ms)
@@ -141,15 +145,15 @@ def run_a9_mlp_vs_attn_lora(
         ws_base.db.close()
 
     arms = [
-        ("attn_qvko_r16_merged", ["q_proj", "k_proj", "v_proj", "o_proj"], None, 16, 32, 10, 3e-4, 2.0, 0.01),
-        ("mlp_all_r16_merged", ["gate_proj", "up_proj", "down_proj"], None, 16, 32, 10, 3e-4, 2.0, 0.01),
+        ("attn_qvko_r16_merged", ["q_proj", "k_proj", "v_proj", "o_proj"], None, 16, 32, 6, 3e-4, 2.0, 0.01),
+        ("mlp_all_r16_merged", ["gate_proj", "up_proj", "down_proj"], None, 16, 32, 6, 3e-4, 2.0, 0.01),
         (
             "mlp_upper14_r16_merged",
             ["gate_proj", "up_proj", "down_proj"],
             list(range(14, 28)),
             16,
             32,
-            10,
+            6,
             3e-4,
             2.0,
             0.01,
@@ -198,7 +202,7 @@ def run_a9_mlp_vs_attn_lora(
                         # Measure unmerged PEFT TTFT on held-out subset
                         unm_ttfts = []
                         for ex in held_out[:18]:
-                            _, _, t_ms = shadow.generate(tmpl.format(question=ex.instruction), max_new_tokens=36)
+                            _, _, t_ms = shadow.generate(clean_tmpl.format(question=ex.instruction), max_new_tokens=36)
                             unm_ttfts.append(t_ms)
 
                         # Fuse LoRA into BF16 base weights via merge_and_unload()
@@ -213,7 +217,7 @@ def run_a9_mlp_vs_attn_lora(
                         ws_m.gate.config.uncertainty_fallback_threshold = -1.0
                         m_hits, m_ttfts, m_toks = 0, [], []
                         for idx, ex in enumerate(held_out):
-                            resp = ws_m.query(ex.instruction, tmpl, context_id=0, query_id=idx)
+                            resp = ws_m.query(ex.instruction, clean_tmpl, context_id=0, query_id=idx)
                             sc, _ = adapter.score_prediction(resp, [ex.output], "factconsolidation_sh_6k")
                             m_hits += int(sc.get("substring_exact_match", 0.0) >= 1.0)
                             m_ttfts.append(resp.ttft_ms)
@@ -305,6 +309,7 @@ def run_a10_parametric_bridge_2hop(
     gen: LocalHFGenerator,
     seeds: list[int],
     out_dir: Path,
+    reg_items: int = 500,
 ) -> dict[str, Any]:
     """2-Hop continual learning over 120 dynamic conflicting updates with real BAAI/bge-m3 embeddings.
 
@@ -315,6 +320,14 @@ def run_a10_parametric_bridge_2hop(
     tmpl = adapter.get_prompt_template("factconsolidation_sh_6k", "query", "rag")
     lc_tmpl = adapter.get_prompt_template("factconsolidation_sh_6k", "query", "Long_context_agent")
     sd_path = Path("evals/self_distill_anchors_qwen15b.jsonl")
+    sd_sha = hashlib.sha256(sd_path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    reg_eval = RegressionEvaluator.from_jsonl("evals/regression_v1.jsonl", max_items=reg_items)
+    base_reg = reg_eval.evaluate(gen.backend)
+    print(
+        f"[A10] 1.5B BASE (n={reg_items}): overall={base_reg.overall_accuracy*100:.2f}% "
+        f"(gsm8k={base_reg.gsm8k_accuracy*100:.2f}%, mmlu={base_reg.mmlu_accuracy*100:.2f}%)",
+        flush=True,
+    )
 
     # Load real BAAI/bge-m3 embedder on CPU so GPU VRAM stays dedicated to Qwen2.5-1.5B
     bge_m3 = SentenceTransformerEmbedder("BAAI/bge-m3", device="cpu")
@@ -383,18 +396,23 @@ def run_a10_parametric_bridge_2hop(
             ]
         )
 
-    # Train templates for codename bridges ONLY (completely disjoint from 2-hop eval queries)
+    # Train templates for codename bridges ONLY (strictly disjoint from held-out bridge query & 2-hop eval)
+    train_bridge_tmpls = (
+        "Which real system does {subj} refer to?",
+        "Identify the underlying system for internal codename {subj}.",
+        "What is the real system name for {subj}?",
+    )
+    held_out_bridge_tmpl = "What system is known internally as {subj}?"
+    assert held_out_bridge_tmpl not in train_bridge_tmpls, "Leakage: held-out bridge template in train set!"
+    entity_extract_re = re.compile(r"\b(?:of|for|by)\s+([A-Z][A-Za-z0-9\-]+(?:\s+[A-Z][A-Za-z0-9\-]+)*)")
+
     def _build_bridge_sft() -> list[SFTExample]:
         out: list[SFTExample] = []
         for idx, (code, sys_name, _, _, _) in enumerate(bridge_specs):
-            for q in (
-                f"Which real system does {code} refer to?",
-                f"Identify the underlying system for internal codename {code}.",
-                f"What is the real system name for {code}?",
-            ):
+            for t in train_bridge_tmpls:
                 out.append(
                     SFTExample(
-                        instruction=q,
+                        instruction=t.format(subj=code),
                         output=sys_name,
                         source_memory_id=f"bridge_{idx}",
                         entity_key=f"real system for {code.lower()}",
@@ -415,6 +433,7 @@ def run_a10_parametric_bridge_2hop(
     arm_toks: dict[str, list[float]] = {k: [] for k in arm_names}
     arm_ttfts: dict[str, list[float]] = {k: [] for k in arm_names}
     bridge_acc_per_seed: list[float] = []
+    bridge_reg_per_seed: list[dict[str, Any]] = []
 
     def _make_bge_db(c: AppConfig) -> EpisodicMemoryDB:
         c2 = c.model_copy(deep=True)
@@ -517,7 +536,7 @@ def run_a10_parametric_bridge_2hop(
         arm_cfg.sleep_worker.lora.target_modules = ["gate_proj", "up_proj", "down_proj"]
         arm_cfg.sleep_worker.lora.r = 16
         arm_cfg.sleep_worker.lora.lora_alpha = 32
-        arm_cfg.sleep_worker.lora.num_train_epochs = 10
+        arm_cfg.sleep_worker.lora.num_train_epochs = 6
         arm_cfg.sleep_worker.lora.learning_rate = 3e-4
         arm_cfg.sleep_worker.lora.kl_coef = 2.0
         arm_cfg.sleep_worker.lora.lora_l2_coef = 0.01
@@ -543,14 +562,36 @@ def run_a10_parametric_bridge_2hop(
                 shadow.hot_swap_lora(cand.version, cand.adapter_path)
                 assert shadow.merge_adapter_for_inference()
 
+                # Verify 500-item general capability preservation on the merged bridge MLP-LoRA
+                post_reg = reg_eval.evaluate(shadow)
+                reg_boot = paired_bootstrap_ci(
+                    base_reg.per_item_scores, post_reg.per_item_scores, n_resamples=2000
+                )
+                drop_pct = round(max(0.0, base_reg.overall_accuracy - post_reg.overall_accuracy) * 100.0, 2)
+                u95_pct = round(reg_boot.drop_upper_95 * 100.0, 2)
+                passed_15 = bool(reg_boot.drop_upper_95 < 0.015)
+                bridge_reg_per_seed.append(
+                    {
+                        "seed": seed,
+                        "train_loss": round(cand.train_loss, 4),
+                        "train_sec": cand.elapsed_sec,
+                        "general_post_acc_pct": round(post_reg.overall_accuracy * 100.0, 2),
+                        "gsm8k_post_acc_pct": round(post_reg.gsm8k_accuracy * 100.0, 2),
+                        "mmlu_post_acc_pct": round(post_reg.mmlu_accuracy * 100.0, 2),
+                        "general_drop_pct": drop_pct,
+                        "drop_upper_95_pct": u95_pct,
+                        "mcnemar_p": reg_boot.mcnemar_p,
+                        "promoted_strict_1_5pct": passed_15,
+                    }
+                )
+
                 # 4. Merged MLP-LoRA Only (No Retrieval) -> cannot know online Wake v2 updates!
                 hits, toks, ttfts = 0, [], []
                 for q, _, _, v2 in eval_2hop:
-                    p = tmpl.format(question=q)
-                    pred, _, t_ms = shadow.generate(p, max_new_tokens=36)
+                    pred, _, t_ms = shadow.generate(q, max_new_tokens=36)
                     sc, _ = adapter.score_prediction({"output": pred, "input_len": 1, "output_len": 1}, [v2], "factconsolidation_sh_6k")
                     hits += int(sc.get("substring_exact_match", 0.0) >= 1.0)
-                    toks.append(len(shadow.tokenizer.encode(p)))
+                    toks.append(len(shadow.tokenizer.encode(q)))
                     ttfts.append(t_ms)
                 arm_accs["Merged MLP-LoRA Only (No Retrieval)"].append(100.0 * hits / len(eval_2hop))
                 arm_toks["Merged MLP-LoRA Only (No Retrieval)"].append(statistics.mean(toks))
@@ -567,20 +608,23 @@ def run_a10_parametric_bridge_2hop(
                     ws_cls.memorize("\n".join(wake_v1), 1)
                     ws_cls.memorize("\n".join(wake_v2), 2)
                     hits, bridge_hits, toks, ttfts = 0, 0, [], []
-                    for idx, (q, code, true_sys, v2) in enumerate(eval_2hop):
-                        # Parametric Hop 1: resolve alias directly from Merged MLP-LoRA weights (0 DB lookups, zero oracle!)
-                        b_prompt = (
-                            "Identify the underlying real system for the internal codename mentioned in this question. "
-                            "Reply with only the real system name.\n"
-                            f"Question: {q}"
-                        )
+                    for idx, (q, _, true_sys, v2) in enumerate(eval_2hop):
+                        # Zero-oracle subject extraction purely from raw user query `q`
+                        m_ent = entity_extract_re.search(q)
+                        subj = m_ent.group(1).strip(" ?.,") if m_ent else ""
+                        # Parametric Hop 1: resolve alias from Merged MLP-LoRA via held-out template (0 DB lookups!)
+                        b_prompt = held_out_bridge_tmpl.format(subj=subj) if subj else q
                         resolved_sys, _, t_b = shadow.generate(b_prompt, max_new_tokens=16)
-                        resolved_clean = resolved_sys.strip().splitlines()[0].strip(" .")
+                        resolved_clean = (
+                            resolved_sys.strip().splitlines()[0].strip(" .")
+                            if resolved_sys.strip()
+                            else ""
+                        )
                         bridge_hits += int(true_sys.lower() in resolved_clean.lower())
 
                         # Episodic Hop 2: 1-hop BGE-M3 Conflict StateMachine lookup using bridged entity (zero oracle)
-                        expanded_q = f"{q} ({resolved_clean})" if resolved_clean else q
-                        resp = ws_cls.query(expanded_q, tmpl, context_id=0, query_id=idx)
+                        bridged_q = q.replace(subj, resolved_clean) if (subj and resolved_clean) else q
+                        resp = ws_cls.query(bridged_q, tmpl, context_id=0, query_id=idx)
                         sc, _ = adapter.score_prediction(resp, [v2], "factconsolidation_sh_6k")
                         hits += int(sc.get("substring_exact_match", 0.0) >= 1.0)
                         toks.append(resp.input_len)
@@ -601,7 +645,8 @@ def run_a10_parametric_bridge_2hop(
                         f"CLS_2Hop={cls_acc:.1f}% vs 1Hop_SM={arm_accs['Retrieval + StateMachine (BAAI/bge-m3, 1-Hop, No LoRA)'][-1]:.1f}% "
                         f"vs PureRAG={arm_accs['Pure RAG (BAAI/bge-m3, top_k=3)'][-1]:.1f}% "
                         f"vs LongCtx={arm_accs['Long-Context (All 132 Facts + Conflicts)'][-1]:.1f}% "
-                        f"vs LoRAOnly={arm_accs['Merged MLP-LoRA Only (No Retrieval)'][-1]:.1f}%",
+                        f"vs LoRAOnly={arm_accs['Merged MLP-LoRA Only (No Retrieval)'][-1]:.1f}% | "
+                        f"gen={post_reg.overall_accuracy*100:.2f}% drop={drop_pct:.2f}% u95={u95_pct:.2f}% pass={passed_15}",
                         flush=True,
                     )
                 finally:
@@ -630,7 +675,15 @@ def run_a10_parametric_bridge_2hop(
         "num_alias_bridges": len(bridge_specs),
         "num_online_conflict_updates": len(wake_v1) + len(wake_v2),
         "num_2hop_queries": len(eval_2hop),
+        "regression_source": "evals/regression_v1.jsonl",
+        "regression_eval_items": reg_items,
+        "baseline_general_acc_pct": round(base_reg.overall_accuracy * 100.0, 2),
+        "baseline_gsm8k_acc_pct": round(base_reg.gsm8k_accuracy * 100.0, 2),
+        "baseline_mmlu_acc_pct": round(base_reg.mmlu_accuracy * 100.0, 2),
+        "self_distill_anchor_sha256": sd_sha,
         "parametric_bridge_resolution_acc_per_seed": bridge_acc_per_seed,
+        "bridge_adapter_regression_per_seed": bridge_reg_per_seed,
+        "bridge_adapter_promoted_count": sum(1 for r in bridge_reg_per_seed if r["promoted_strict_1_5pct"]),
         "summary": summary,
     }
     out_path = out_dir / "a10_parametric_bridge_2hop.json"
@@ -657,7 +710,7 @@ def main() -> None:
         if step == "a9":
             run_a9_mlp_vs_attn_lora(cfg, gen, args.seeds, args.output_dir, reg_items=args.reg_items)
         elif step == "a10":
-            run_a10_parametric_bridge_2hop(cfg, gen, args.seeds, args.output_dir)
+            run_a10_parametric_bridge_2hop(cfg, gen, args.seeds, args.output_dir, reg_items=args.reg_items)
 
     print(f"Completed A9/A10 in {time.perf_counter() - t0:.1f}s", flush=True)
 
