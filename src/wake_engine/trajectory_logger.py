@@ -25,8 +25,19 @@ class TrajectoryLogger:
     _SERIAL_HOSTED_RE = re.compile(
         r"^\s*(\d+)\.\s*(.+?)\s+is\s+hosted\s+in\s+(.+?)\.?\s*$", re.IGNORECASE
     )
+    # General English Subject-Predicate-Object grammar for numbered declarative facts
+    # (captures `<aux/verb> ... <preposition>` predicates so distinct predicates on the
+    # same subject never collide and `fact_value` isolates the clean target entity).
+    _SERIAL_PREDICATE_RE = re.compile(
+        r"^\s*(\d+)\.\s*(.+?)\s+"
+        r"((?:is|was|are|were)\s+(?:[a-z]+\s+){1,4}?(?:to|of|in|for|by|with|at)(?:\s+the\s+[a-z]+\s+of)?|"
+        r"(?:died|worked|works|plays|speaks|has|originated|belongs|lives|holds)\s+"
+        r"(?:[a-z]+\s+){0,3}?(?:to|of|in|for|by|with|at)(?:\s+the\s+[a-z]+\s+of)?|"
+        r"(?:plays|speaks|has)\s+the\s+[a-z]+\s+of)\s+(.+?)\.?\s*$",
+        re.IGNORECASE,
+    )
     _SERIAL_IS_RE = re.compile(
-        r"^\s*(\d+)\.\s*(.+?)\s+is\s+(.+?)\.?\s*$", re.IGNORECASE
+        r"^\s*(\d+)\.\s*(.+)\s+is\s+(.+?)\.?\s*$", re.IGNORECASE
     )
     _PLAIN_IS_RE = re.compile(
         r"^(?:(?:actually|update|correction|note)\s*[:,]\s*)?(.+?)\s+is\s+(?:now\s+)?(.+?)\.?\s*$",
@@ -153,6 +164,29 @@ class TrajectoryLogger:
                         fact_value=val,
                         conflict_group=ekey,
                         metadata={"serial": serial, "task_type": "conflict_resolution"},
+                    )
+                )
+                continue
+
+            m_pred = self._SERIAL_PREDICATE_RE.match(line)
+            if m_pred:
+                serial = int(m_pred.group(1))
+                subj = m_pred.group(2).strip()
+                pred = m_pred.group(3).strip()
+                val = m_pred.group(4).strip().rstrip(".")
+                ekey = self.normalize_entity_key(f"{subj} {pred}")
+                units.append(
+                    ParsedMemoryUnit(
+                        entity_key=ekey,
+                        content=line,
+                        fact_value=val,
+                        conflict_group=ekey,
+                        metadata={
+                            "serial": serial,
+                            "subject": subj,
+                            "predicate": pred.lower(),
+                            "task_type": "conflict_resolution",
+                        },
                     )
                 )
                 continue

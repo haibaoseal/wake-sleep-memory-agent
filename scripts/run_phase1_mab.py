@@ -152,10 +152,12 @@ def run_suite(
     queries_per_sub: int,
     output_path: Path,
     include_long_context: bool = True,
+    max_graph_hops: int = 1,
 ) -> dict[str, Any]:
     cfg = load_config(config_path)
     cfg.memory_store.sqlite_path = ":memory:"
     cfg.memory_store.qdrant_mode = "memory"
+    cfg.gating.max_graph_hops = max_graph_hops
 
     rows = pq.ParquetFile(parquet_path).read().to_pylist()
     samples: list[MABSample] = []
@@ -227,7 +229,12 @@ def run_suite(
         "model_window": window,
         "max_context_tokens": max_ctx_tokens,
         "long_context_executed": lc_ran,
-        "wake_phase": "retrieval_plus_state_machine",
+        "max_graph_hops": max_graph_hops,
+        "wake_phase": (
+            f"retrieval_plus_active_graph_state_machine_hops{max_graph_hops}"
+            if max_graph_hops > 1
+            else "retrieval_plus_state_machine"
+        ),
         "results": results,
     }
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -251,6 +258,7 @@ def main() -> None:
     parser.add_argument("--queries-per-sub", type=int, default=100)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--no-long-context", action="store_true")
+    parser.add_argument("--max-graph-hops", type=int, default=1)
     args = parser.parse_args()
 
     run_suite(
@@ -260,6 +268,7 @@ def main() -> None:
         queries_per_sub=args.queries_per_sub,
         output_path=args.output,
         include_long_context=not args.no_long_context,
+        max_graph_hops=args.max_graph_hops,
     )
 
 

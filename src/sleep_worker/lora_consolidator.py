@@ -359,14 +359,21 @@ class LoRAConsolidator:
         )
         if quant_cfg is not None:
             base_model = prepare_model_for_kbit_training(
-                base_model, use_gradient_checkpointing=False
+                base_model, use_gradient_checkpointing=self.lora_config.gradient_checkpointing
             )
+        elif self.lora_config.gradient_checkpointing:
+            base_model.gradient_checkpointing_enable()
+            if hasattr(base_model, "enable_input_require_grads"):
+                base_model.enable_input_require_grads()
+            if hasattr(base_model.config, "use_cache"):
+                base_model.config.use_cache = False
 
         peft_cfg = PeftLoraConfig(
             r=self.lora_config.r,
             lora_alpha=self.lora_config.lora_alpha,
             lora_dropout=self.lora_config.lora_dropout,
             target_modules=self.lora_config.target_modules,
+            layers_to_transform=self.lora_config.layers_to_transform,
             bias="none",
             task_type="CAUSAL_LM",
         )
@@ -395,6 +402,7 @@ class LoRAConsolidator:
             max_grad_norm=1.0,
             optim="paged_adamw_8bit" if use_4bit else "adamw_torch",
             bf16=use_bf16,
+            gradient_checkpointing=self.lora_config.gradient_checkpointing,
             logging_steps=1,
             save_strategy="no",
             report_to=[],

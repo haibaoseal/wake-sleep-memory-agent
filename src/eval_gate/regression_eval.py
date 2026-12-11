@@ -269,9 +269,10 @@ class RegressionEvaluator:
                 )
 
         preds: list[str] = [""] * len(self.items)
+        # Keep batch_size=16 for CoT generation so 1.5B+ BF16 KV caches stay well inside 12GB VRAM
         if gsm_prompts:
             if hasattr(backend, "generate_batch"):
-                gsm_preds = backend.generate_batch(gsm_prompts, max_new_tokens=320, batch_size=32)
+                gsm_preds = backend.generate_batch(gsm_prompts, max_new_tokens=320, batch_size=16)
             else:
                 gsm_preds = [backend.generate(p, max_new_tokens=320)[0] for p in gsm_prompts]
             for idx, pred in zip(gsm_indices, gsm_preds):
@@ -279,9 +280,9 @@ class RegressionEvaluator:
 
         if mc_prompts:
             if hasattr(backend, "score_multiple_choice_batch"):
-                mc_preds = backend.score_multiple_choice_batch(mc_prompts, batch_size=32)
+                mc_preds = backend.score_multiple_choice_batch(mc_prompts, batch_size=16)
             elif hasattr(backend, "generate_batch"):
-                mc_preds = backend.generate_batch(mc_prompts, max_new_tokens=24, batch_size=32)
+                mc_preds = backend.generate_batch(mc_prompts, max_new_tokens=24, batch_size=16)
             else:
                 mc_preds = [backend.generate(p, max_new_tokens=24)[0] for p in mc_prompts]
             for idx, pred in zip(mc_indices, mc_preds):
@@ -289,7 +290,7 @@ class RegressionEvaluator:
 
         if short_prompts:
             if hasattr(backend, "generate_batch"):
-                short_preds = backend.generate_batch(short_prompts, max_new_tokens=24, batch_size=32)
+                short_preds = backend.generate_batch(short_prompts, max_new_tokens=24, batch_size=16)
             else:
                 short_preds = [backend.generate(p, max_new_tokens=24)[0] for p in short_prompts]
             for idx, pred in zip(short_indices, short_preds):

@@ -688,6 +688,32 @@ class EpisodicMemoryDB:
         ).fetchall()
         return [self._row_to_record(r) for r in rows]
 
+    def find_by_entity_mention(
+        self,
+        mention: str,
+        allowed_statuses: list[MemoryStatus] | None = None,
+        limit: int = 16,
+    ) -> list[MemoryRecord]:
+        """Fast SQLite lookup of non-deprecated memories whose entity_key mentions `mention`."""
+        cleaned = re.sub(r"\s+", " ", re.sub(r"[^\w\s\-]", " ", mention.lower())).strip()
+        if len(cleaned) < 2:
+            return []
+        statuses = allowed_statuses or [MemoryStatus.ACTIVE]
+        status_vals = [s.value for s in statuses]
+        placeholders = ",".join("?" for _ in status_vals)
+        pat = f"%{cleaned}%"
+        rows = self._conn.execute(
+            f"""
+            SELECT * FROM memories
+            WHERE status IN ({placeholders})
+              AND (entity_key LIKE ? OR LOWER(content) LIKE ?)
+            ORDER BY CASE WHEN entity_key LIKE ? THEN 0 ELSE 1 END, timestamp DESC
+            LIMIT ?
+            """,
+            (*status_vals, pat, pat, pat, limit),
+        ).fetchall()
+        return [self._row_to_record(r) for r in rows]
+
     def list_memories(
         self,
         status: MemoryStatus | None = None,

@@ -1,0 +1,10 @@
+{
+  "dataset": "evals\\self_distill_anchors_qwen15b.jsonl",
+  "distilled_by_model": "F:/WakeSleep/models/Qwen2.5-1.5B-Instruct",
+  "num_items": 128,
+  "gsm8k_train_items": 64,
+  "mmlu_val_items": 64,
+  "sha256": "10077bbc9899442348b9749e2e55a27a48bee48ce6e5be95d44e05ebf58a19ad",
+  "zero_overlap_with_regression_v1": true,
+  "regression_reference": "evals\\regression_v1.jsonl"
+}

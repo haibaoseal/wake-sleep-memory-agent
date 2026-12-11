@@ -69,6 +69,7 @@ class GatingConfig(BaseModel):
     consolidated_score_penalty: float = 0.15
     uncertainty_fallback_threshold: float = 0.65
     min_retrieval_score: float = 0.0
+    max_graph_hops: int = 1
     max_context_tokens: int = 2048
 
 
@@ -79,6 +80,7 @@ class LoRAConfig(BaseModel):
     target_modules: list[str] = Field(
         default_factory=lambda: ["q_proj", "k_proj", "v_proj", "o_proj"]
     )
+    layers_to_transform: list[int] | None = None
     learning_rate: float = 2.0e-4
     weight_decay: float = 0.01
     kl_coef: float = 0.0
@@ -88,6 +90,7 @@ class LoRAConfig(BaseModel):
     num_train_epochs: int = 3
     per_device_train_batch_size: int = 4
     gradient_accumulation_steps: int = 4
+    gradient_checkpointing: bool = False
     output_dir: str = "outputs/lora_adapters"
 
 

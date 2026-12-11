@@ -219,6 +219,7 @@ def main() -> None:
     parser.add_argument("--extract-prompts", action="store_true")
     parser.add_argument("--distill", action="store_true")
     parser.add_argument("--model", default="F:/WakeSleep/models/Qwen2.5-0.5B-Instruct")
+    parser.add_argument("--output", type=Path, default=Path("evals/self_distill_anchors_qwen05b.jsonl"))
     parser.add_argument("--n-gsm8k", type=int, default=64)
     parser.add_argument("--n-mmlu", type=int, default=64)
     args = parser.parse_args()
@@ -226,7 +227,7 @@ def main() -> None:
     if args.extract_prompts:
         extract_prompts(n_gsm8k=args.n_gsm8k, n_mmlu=args.n_mmlu)
     if args.distill:
-        distill_with_base_model(model_path=args.model)
+        distill_with_base_model(model_path=args.model, out_anchors=args.output)
 
 
 if __name__ == "__main__":
