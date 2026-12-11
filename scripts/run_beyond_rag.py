@@ -171,10 +171,12 @@ def run_a9_mlp_vs_attn_lora(
             arm_cfg.sleep_worker.lora.learning_rate = lr
             arm_cfg.sleep_worker.lora.kl_coef = kl_coef
             arm_cfg.sleep_worker.lora.lora_l2_coef = l2_coef
-            arm_cfg.sleep_worker.lora.per_device_train_batch_size = 2
-            arm_cfg.sleep_worker.lora.gradient_accumulation_steps = 2
+            arm_cfg.sleep_worker.lora.per_device_train_batch_size = 1
+            arm_cfg.sleep_worker.lora.gradient_accumulation_steps = 4
             arm_cfg.sleep_worker.lora.gradient_checkpointing = True
             arm_cfg.sleep_worker.lora.seed = seed
+            train_model_cfg = arm_cfg.model.model_copy(deep=True)
+            train_model_cfg.load_in_4bit = False
 
             ws = WakeSleepMemoryAgent(config=arm_cfg, backend=gen.backend)
             try:
@@ -187,7 +189,7 @@ def run_a9_mlp_vs_attn_lora(
                 with tempfile.TemporaryDirectory() as tmpd:
                     arm_cfg.sleep_worker.lora.output_dir = tmpd
                     _offload_gpu(gen.backend)
-                    consolidator = LoRAConsolidator(arm_cfg.sleep_worker.lora, arm_cfg.model)
+                    consolidator = LoRAConsolidator(arm_cfg.sleep_worker.lora, train_model_cfg)
                     cand = consolidator.consolidate(active_mems, mixed, cycle=1, mode="peft", seed=seed)
 
                     shadow = gen.backend.for_evaluation()
@@ -277,7 +279,7 @@ def run_a9_mlp_vs_attn_lora(
         "seeds": seeds,
         "simulated": False,
         "model": cfg.model.base_model_name_or_path,
-        "precision": "4bit_nf4" if cfg.model.load_in_4bit else "bf16",
+        "precision": "bf16_merged",
         "num_facts": len(facts),
         "num_held_out_queries": len(held_out_ref),
         "regression_source": "evals/regression_v1.jsonl",
@@ -421,87 +423,95 @@ def run_a10_parametric_bridge_2hop(
         c2.memory_store.embedding_dim = bge_dim
         return EpisodicMemoryDB(c2.memory_store, embedder=bge_m3)
 
-    # Pre-run deterministic non-LoRA baselines once per seed (identical across seeds, averaged cleanly)
-    for seed in seeds:
-        # 1. Long-Context
-        lc = LongContextBaselineAgent(gen)
-        lc.memorize("\n".join(alias_facts), 0)
-        lc.memorize("\n".join(wake_v1), 1)
-        lc.memorize("\n".join(wake_v2), 2)
+    # Evaluate deterministic non-LoRA baselines once cleanly (greedy decoding, do_sample=False)
+    # 1. Long-Context
+    lc = LongContextBaselineAgent(gen)
+    lc.memorize("\n".join(alias_facts), 0)
+    lc.memorize("\n".join(wake_v1), 1)
+    lc.memorize("\n".join(wake_v2), 2)
+    hits, toks, ttfts = 0, [], []
+    for idx, (q, _, _, v2) in enumerate(eval_2hop):
+        resp = lc.query(q, lc_tmpl, context_id=0, query_id=idx)
+        sc, _ = adapter.score_prediction(resp, [v2], "factconsolidation_sh_6k")
+        hits += int(sc.get("substring_exact_match", 0.0) >= 1.0)
+        toks.append(resp.input_len)
+        ttfts.append(resp.ttft_ms)
+    lc_acc, lc_tok, lc_ttft = 100.0 * hits / len(eval_2hop), statistics.mean(toks), statistics.mean(ttfts)
+
+    # 2. Pure RAG (BAAI/bge-m3, top_k=3, NO conflict deprecation)
+    all_docs = alias_facts + wake_v1 + wake_v2
+    doc_vecs = [bge_m3.embed(d) for d in all_docs]
+    hits, toks, ttfts = 0, [], []
+    for idx, (q, _, _, v2) in enumerate(eval_2hop):
+        qv = bge_m3.embed(q)
+        scored = sorted(
+            ((sum(a * b for a, b in zip(qv, dv)), d) for dv, d in zip(doc_vecs, all_docs)),
+            key=lambda x: x[0],
+            reverse=True,
+        )[:3]
+        ctx = "\n".join(d for _, d in scored)
+        prompt = f"[Retrieved Memory]\n{ctx}\n\n" + tmpl.format(question=q)
+        pred, _, t_ms = gen.backend.generate(prompt, max_new_tokens=36)
+        sc, _ = adapter.score_prediction({"output": pred, "input_len": 1, "output_len": 1}, [v2], "factconsolidation_sh_6k")
+        hits += int(sc.get("substring_exact_match", 0.0) >= 1.0)
+        toks.append(len(gen.backend.tokenizer.encode(prompt)))
+        ttfts.append(t_ms)
+    rag_acc, rag_tok, rag_ttft = 100.0 * hits / len(eval_2hop), statistics.mean(toks), statistics.mean(ttfts)
+
+    # 3 & 6. Retrieval + StateMachine (BAAI/bge-m3, 1-Hop vs 2-Hop Active-Graph Reference)
+    cfg_sm = cfg.model_copy(deep=True)
+    cfg_sm.memory_store.top_k = 3
+    cfg_sm.gating.max_graph_hops = 1
+    db_sm = _make_bge_db(cfg_sm)
+    ws_sm = WakeSleepMemoryAgent(config=cfg_sm, db=db_sm, backend=gen.backend)
+    try:
+        ws_sm.memorize("\n".join(alias_facts), 0)
+        ws_sm.memorize("\n".join(wake_v1), 1)
+        ws_sm.memorize("\n".join(wake_v2), 2)
+
         hits, toks, ttfts = 0, [], []
         for idx, (q, _, _, v2) in enumerate(eval_2hop):
-            resp = lc.query(q, lc_tmpl, context_id=0, query_id=idx)
+            resp = ws_sm.query(q, tmpl, context_id=0, query_id=idx)
             sc, _ = adapter.score_prediction(resp, [v2], "factconsolidation_sh_6k")
             hits += int(sc.get("substring_exact_match", 0.0) >= 1.0)
             toks.append(resp.input_len)
             ttfts.append(resp.ttft_ms)
-        arm_accs["Long-Context (All 132 Facts + Conflicts)"].append(100.0 * hits / len(eval_2hop))
-        arm_toks["Long-Context (All 132 Facts + Conflicts)"].append(statistics.mean(toks))
-        arm_ttfts["Long-Context (All 132 Facts + Conflicts)"].append(statistics.mean(ttfts))
+        sm1_acc, sm1_tok, sm1_ttft = 100.0 * hits / len(eval_2hop), statistics.mean(toks), statistics.mean(ttfts)
 
-        # 2. Pure RAG (BAAI/bge-m3, top_k=3, NO conflict deprecation)
-        all_docs = alias_facts + wake_v1 + wake_v2
-        doc_vecs = [bge_m3.embed(d) for d in all_docs]
+        ws_sm.gate.config.max_graph_hops = 2
         hits, toks, ttfts = 0, [], []
         for idx, (q, _, _, v2) in enumerate(eval_2hop):
-            qv = bge_m3.embed(q)
-            scored = sorted(
-                ((sum(a * b for a, b in zip(qv, dv)), d) for dv, d in zip(doc_vecs, all_docs)),
-                key=lambda x: x[0],
-                reverse=True,
-            )[:3]
-            ctx = "\n".join(d for _, d in scored)
-            prompt = f"[Retrieved Memory]\n{ctx}\n\n" + tmpl.format(question=q)
-            pred, _, t_ms = gen.backend.generate(prompt, max_new_tokens=36)
-            sc, _ = adapter.score_prediction({"output": pred, "input_len": 1, "output_len": 1}, [v2], "factconsolidation_sh_6k")
+            resp = ws_sm.query(q, tmpl, context_id=0, query_id=idx)
+            sc, _ = adapter.score_prediction(resp, [v2], "factconsolidation_sh_6k")
             hits += int(sc.get("substring_exact_match", 0.0) >= 1.0)
-            toks.append(len(gen.backend.tokenizer.encode(prompt)))
-            ttfts.append(t_ms)
-        arm_accs["Pure RAG (BAAI/bge-m3, top_k=3)"].append(100.0 * hits / len(eval_2hop))
-        arm_toks["Pure RAG (BAAI/bge-m3, top_k=3)"].append(statistics.mean(toks))
-        arm_ttfts["Pure RAG (BAAI/bge-m3, top_k=3)"].append(statistics.mean(ttfts))
+            toks.append(resp.input_len)
+            ttfts.append(resp.ttft_ms)
+        sm2_acc, sm2_tok, sm2_ttft = 100.0 * hits / len(eval_2hop), statistics.mean(toks), statistics.mean(ttfts)
+    finally:
+        db_sm.close()
 
-        # 3 & 6. Retrieval + StateMachine (BAAI/bge-m3, 1-Hop vs 2-Hop Active-Graph Reference)
-        cfg_sm = cfg.model_copy(deep=True)
-        cfg_sm.memory_store.top_k = 3
-        cfg_sm.gating.max_graph_hops = 1
-        db_sm = _make_bge_db(cfg_sm)
-        ws_sm = WakeSleepMemoryAgent(config=cfg_sm, db=db_sm, backend=gen.backend)
-        try:
-            ws_sm.memorize("\n".join(alias_facts), 0)
-            ws_sm.memorize("\n".join(wake_v1), 1)
-            ws_sm.memorize("\n".join(wake_v2), 2)
+    print(
+        f"[A10] Deterministic Baselines (36 2-hop q, BAAI/bge-m3): "
+        f"LongCtx={lc_acc:.1f}% ({lc_tok:.0f} tok) | PureRAG={rag_acc:.1f}% | "
+        f"1Hop_SM={sm1_acc:.1f}% | 2Hop_GraphSM={sm2_acc:.1f}%",
+        flush=True,
+    )
 
-            # 1-Hop StateMachine (No LoRA)
-            hits, toks, ttfts = 0, [], []
-            for idx, (q, _, _, v2) in enumerate(eval_2hop):
-                resp = ws_sm.query(q, tmpl, context_id=0, query_id=idx)
-                sc, _ = adapter.score_prediction(resp, [v2], "factconsolidation_sh_6k")
-                hits += int(sc.get("substring_exact_match", 0.0) >= 1.0)
-                toks.append(resp.input_len)
-                ttfts.append(resp.ttft_ms)
-            arm_accs["Retrieval + StateMachine (BAAI/bge-m3, 1-Hop, No LoRA)"].append(100.0 * hits / len(eval_2hop))
-            arm_toks["Retrieval + StateMachine (BAAI/bge-m3, 1-Hop, No LoRA)"].append(statistics.mean(toks))
-            arm_ttfts["Retrieval + StateMachine (BAAI/bge-m3, 1-Hop, No LoRA)"].append(statistics.mean(ttfts))
+    for seed in seeds:
+        arm_accs["Long-Context (All 132 Facts + Conflicts)"].append(lc_acc)
+        arm_toks["Long-Context (All 132 Facts + Conflicts)"].append(lc_tok)
+        arm_ttfts["Long-Context (All 132 Facts + Conflicts)"].append(lc_ttft)
+        arm_accs["Pure RAG (BAAI/bge-m3, top_k=3)"].append(rag_acc)
+        arm_toks["Pure RAG (BAAI/bge-m3, top_k=3)"].append(rag_tok)
+        arm_ttfts["Pure RAG (BAAI/bge-m3, top_k=3)"].append(rag_ttft)
+        arm_accs["Retrieval + StateMachine (BAAI/bge-m3, 1-Hop, No LoRA)"].append(sm1_acc)
+        arm_toks["Retrieval + StateMachine (BAAI/bge-m3, 1-Hop, No LoRA)"].append(sm1_tok)
+        arm_ttfts["Retrieval + StateMachine (BAAI/bge-m3, 1-Hop, No LoRA)"].append(sm1_ttft)
+        arm_accs["2-Hop Active-Graph StateMachine (BGE-M3, 2 DB Hops Reference)"].append(sm2_acc)
+        arm_toks["2-Hop Active-Graph StateMachine (BGE-M3, 2 DB Hops Reference)"].append(sm2_tok)
+        arm_ttfts["2-Hop Active-Graph StateMachine (BGE-M3, 2 DB Hops Reference)"].append(sm2_ttft)
 
-            # 2-Hop Active-Graph StateMachine (Reference, 2 DB hops, aliases stay in DB)
-            ws_sm.gate.config.max_graph_hops = 2
-            hits, toks, ttfts = 0, [], []
-            for idx, (q, _, _, v2) in enumerate(eval_2hop):
-                resp = ws_sm.query(q, tmpl, context_id=0, query_id=idx)
-                sc, _ = adapter.score_prediction(resp, [v2], "factconsolidation_sh_6k")
-                hits += int(sc.get("substring_exact_match", 0.0) >= 1.0)
-                toks.append(resp.input_len)
-                ttfts.append(resp.ttft_ms)
-            arm_accs["2-Hop Active-Graph StateMachine (BGE-M3, 2 DB Hops Reference)"].append(
-                100.0 * hits / len(eval_2hop)
-            )
-            arm_toks["2-Hop Active-Graph StateMachine (BGE-M3, 2 DB Hops Reference)"].append(statistics.mean(toks))
-            arm_ttfts["2-Hop Active-Graph StateMachine (BGE-M3, 2 DB Hops Reference)"].append(statistics.mean(ttfts))
-        finally:
-            db_sm.close()
-
-        # 4 & 5. Train Sleep Merged MLP-LoRA on Hop-1 codename bridges ONLY (zero knowledge of Wake v1/v2!)
+        # 4 & 5. Train Sleep BF16 MLP-LoRA (grad_ckpt, bs=1, accum=4) on Hop-1 bridges ONLY, serve merged!
         arm_cfg = cfg.model_copy(deep=True)
         arm_cfg.project.seed = seed
         arm_cfg.sleep_worker.lora.target_modules = ["gate_proj", "up_proj", "down_proj"]
@@ -511,10 +521,12 @@ def run_a10_parametric_bridge_2hop(
         arm_cfg.sleep_worker.lora.learning_rate = 3e-4
         arm_cfg.sleep_worker.lora.kl_coef = 2.0
         arm_cfg.sleep_worker.lora.lora_l2_coef = 0.01
-        arm_cfg.sleep_worker.lora.per_device_train_batch_size = 2
-        arm_cfg.sleep_worker.lora.gradient_accumulation_steps = 2
+        arm_cfg.sleep_worker.lora.per_device_train_batch_size = 1
+        arm_cfg.sleep_worker.lora.gradient_accumulation_steps = 4
         arm_cfg.sleep_worker.lora.gradient_checkpointing = True
         arm_cfg.sleep_worker.lora.seed = seed
+        train_model_cfg = arm_cfg.model.model_copy(deep=True)
+        train_model_cfg.load_in_4bit = False
 
         bridge_examples = _build_bridge_sft()
         mixer = ReplayMixer.from_jsonl(sd_path, replay_ratio=1.0, seed=seed)
@@ -523,7 +535,7 @@ def run_a10_parametric_bridge_2hop(
         with tempfile.TemporaryDirectory() as tmpd:
             arm_cfg.sleep_worker.lora.output_dir = tmpd
             _offload_gpu(gen.backend)
-            consolidator = LoRAConsolidator(arm_cfg.sleep_worker.lora, arm_cfg.model)
+            consolidator = LoRAConsolidator(arm_cfg.sleep_worker.lora, train_model_cfg)
             cand = consolidator.consolidate([], mixed, cycle=1, mode="peft", seed=seed)
 
             shadow = gen.backend.for_evaluation()
@@ -558,9 +570,9 @@ def run_a10_parametric_bridge_2hop(
                     for idx, (q, code, true_sys, v2) in enumerate(eval_2hop):
                         # Parametric Hop 1: resolve alias directly from Merged MLP-LoRA weights (0 DB lookups, zero oracle!)
                         b_prompt = (
-                            "Identify the underlying system for the internal codename mentioned in this question. "
-                            "Reply with only the system name.\n"
-                            f"Question: {q}\nSystem:"
+                            "Identify the underlying real system for the internal codename mentioned in this question. "
+                            "Reply with only the real system name.\n"
+                            f"Question: {q}"
                         )
                         resolved_sys, _, t_b = shadow.generate(b_prompt, max_new_tokens=16)
                         resolved_clean = resolved_sys.strip().splitlines()[0].strip(" .")
@@ -613,7 +625,7 @@ def run_a10_parametric_bridge_2hop(
         "seeds": seeds,
         "simulated": False,
         "model": cfg.model.base_model_name_or_path,
-        "precision": "4bit_nf4" if cfg.model.load_in_4bit else "bf16",
+        "precision": "bf16_merged",
         "embedder": "BAAI/bge-m3",
         "num_alias_bridges": len(bridge_specs),
         "num_online_conflict_updates": len(wake_v1) + len(wake_v2),
