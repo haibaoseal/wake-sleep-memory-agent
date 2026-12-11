@@ -1,0 +1,96 @@
+{
+  "experiment": "memory_scale_latency",
+  "git_commit": "b2ed54c",
+  "seed": 42,
+  "simulated": false,
+  "scales": [
+    1000,
+    10000,
+    100000
+  ],
+  "num_queries_per_scale": 200,
+  "storage_engine": "SQLite3 + idx_memory_entity_terms_term (migration 0002)",
+  "results": [
+    {
+      "num_memories": 1000,
+      "bulk_load_sec": 0.06,
+      "num_queries": 200,
+      "legacy_like_scan_queries": 200,
+      "indexed_1hop_recall_pct": 100.0,
+      "indexed_2hop_recall_pct": 100.0,
+      "legacy_like_scan": {
+        "p50_ms": 0.381,
+        "p95_ms": 0.549,
+        "p99_ms": 0.722,
+        "mean_ms": 0.412
+      },
+      "indexed_btree_1hop": {
+        "p50_ms": 0.187,
+        "p95_ms": 0.317,
+        "p99_ms": 0.373,
+        "mean_ms": 0.204
+      },
+      "indexed_btree_2hop": {
+        "p50_ms": 0.389,
+        "p95_ms": 0.738,
+        "p99_ms": 0.915,
+        "mean_ms": 0.44
+      },
+      "p50_speedup_x": 2.0
+    },
+    {
+      "num_memories": 10000,
+      "bulk_load_sec": 0.57,
+      "num_queries": 200,
+      "legacy_like_scan_queries": 200,
+      "indexed_1hop_recall_pct": 100.0,
+      "indexed_2hop_recall_pct": 100.0,
+      "legacy_like_scan": {
+        "p50_ms": 6.478,
+        "p95_ms": 6.978,
+        "p99_ms": 7.307,
+        "mean_ms": 6.542
+      },
+      "indexed_btree_1hop": {
+        "p50_ms": 0.216,
+        "p95_ms": 0.392,
+        "p99_ms": 0.476,
+        "mean_ms": 0.235
+      },
+      "indexed_btree_2hop": {
+        "p50_ms": 0.421,
+        "p95_ms": 0.62,
+        "p99_ms": 0.739,
+        "mean_ms": 0.449
+      },
+      "p50_speedup_x": 30.0
+    },
+    {
+      "num_memories": 100000,
+      "bulk_load_sec": 5.62,
+      "num_queries": 200,
+      "legacy_like_scan_queries": 50,
+      "indexed_1hop_recall_pct": 100.0,
+      "indexed_2hop_recall_pct": 100.0,
+      "legacy_like_scan": {
+        "p50_ms": 66.937,
+        "p95_ms": 69.524,
+        "p99_ms": 69.994,
+        "mean_ms": 66.919
+      },
+      "indexed_btree_1hop": {
+        "p50_ms": 0.213,
+        "p95_ms": 0.378,
+        "p99_ms": 0.513,
+        "mean_ms": 0.239
+      },
+      "indexed_btree_2hop": {
+        "p50_ms": 0.431,
+        "p95_ms": 0.686,
+        "p99_ms": 0.83,
+        "mean_ms": 0.46
+      },
+      "p50_speedup_x": 314.3
+    }
+  ]
+}
