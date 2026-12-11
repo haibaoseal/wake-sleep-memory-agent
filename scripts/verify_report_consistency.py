@@ -104,6 +104,42 @@ def _check_committed_reports_and_readme(errors: list[str]) -> None:
                 f"README.md missing A8 same-session TTFT ({unm}, {mrg}) from {a8.relative_to(ROOT)}"
             )
 
+    for mab_rel in (
+        "reports/mab/conflict_sh_200q_qwen15b.json",
+        "reports/mab/conflict_mh_200q_qwen05b.json",
+        "reports/mab/conflict_mh_200q_qwen15b.json",
+    ):
+        mp = ROOT / mab_rel
+        if mp.exists():
+            data = json.loads(mp.read_text(encoding="utf-8"))
+            for r in data["results"]:
+                score_str = f"{r['primary_metric_score']:.2f}%"
+                if score_str not in readme:
+                    errors.append(f"README.md missing verified score {score_str} from {mab_rel}")
+
+    a9 = ROOT / "reports" / "ablation" / "a9_mlp_vs_attn_lora_qwen15b.json"
+    if a9.exists():
+        data = json.loads(a9.read_text(encoding="utf-8"))
+        up_acc = f"{data['summary']['mlp_upper14_r16_merged']['zero_retrieval_acc_pct']['mean']:.2f}"
+        up_drop = f"{data['summary']['mlp_upper14_r16_merged']['general_drop_pct']['mean']:.2f}"
+        attn_acc = f"{data['summary']['attn_qvko_r16_merged']['zero_retrieval_acc_pct']['mean']:.2f}"
+        if up_acc not in readme or up_drop not in readme or attn_acc not in readme:
+            errors.append(
+                f"README.md missing A9 metrics ({up_acc}, {up_drop}, {attn_acc}) from {a9.relative_to(ROOT)}"
+            )
+
+    a10 = ROOT / "reports" / "ablation" / "a10_parametric_bridge_2hop.json"
+    if a10.exists():
+        data = json.loads(a10.read_text(encoding="utf-8"))
+        cls_acc = f"{data['summary']['Wake-Sleep CLS (Merged MLP-LoRA Bridge + 1-Hop BGE-M3 StateMachine)']['accuracy_pct']['mean']:.2f}"
+        rag_acc = f"{data['summary']['Pure RAG (BAAI/bge-m3, top_k=3)']['accuracy_pct']['mean']:.2f}"
+        sm1_acc = f"{data['summary']['Retrieval + StateMachine (BAAI/bge-m3, 1-Hop, No LoRA)']['accuracy_pct']['mean']:.2f}"
+        sm2_acc = f"{data['summary']['2-Hop Active-Graph StateMachine (BGE-M3, 2 DB Hops Reference)']['accuracy_pct']['mean']:.2f}"
+        if any(x not in readme for x in (cls_acc, rag_acc, sm1_acc, sm2_acc)):
+            errors.append(
+                f"README.md missing A10 metrics ({cls_acc}, {rag_acc}, {sm1_acc}, {sm2_acc}) from {a10.relative_to(ROOT)}"
+            )
+
 
 def _check_simulated_outputs(errors: list[str]) -> None:
     outputs_dir = ROOT / "outputs"

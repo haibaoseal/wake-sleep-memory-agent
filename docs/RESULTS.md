@@ -10,12 +10,16 @@
 
 | Task | Queries | Method | Official Metric | Official Score (%) | Label-Norm EM (%) | Avg Chat Tokens | Avg TTFT (ms) | Source JSON |
 |---|---:|---|---|---:|---:|---:|---:|---|
-| Conflict Resolution (Single-Hop, 6k+32k) | 200 | Pure RAG Baseline | `substring_exact_match` | 43.00 | — | 242.6 | 24.26 | `reports/mab/conflict_sh_200q_qwen05b.json` |
-| Conflict Resolution (Single-Hop, 6k+32k) | 200 | Wake-Sleep Memory Agent | `substring_exact_match` | 73.50 | — | 256.9 | 23.94 | `reports/mab/conflict_sh_200q_qwen05b.json` |
-| Conflict Resolution (Multi-Hop, 6k+32k) | 200 | Pure RAG Baseline | `substring_exact_match` | 2.00 | — | 256.0 | 24.80 | `reports/mab/conflict_mh_200q_qwen05b.json` |
-| Conflict Resolution (Multi-Hop, 6k+32k) | 200 | Wake-Sleep Memory Agent | `substring_exact_match` | 5.00 | — | 272.2 | 23.82 | `reports/mab/conflict_mh_200q_qwen05b.json` |
-| Test-Time Learning (Banking77+Clinic150) | 200 | Pure RAG Baseline | `exact_match` | 0.00 | 47.00 | 133.0 | 25.34 | `reports/mab/ttl_200q_qwen05b.json` |
-| Test-Time Learning (Banking77+Clinic150) | 200 | Wake-Sleep Memory Agent | `exact_match` | 0.00 | 49.50 | 147.8 | 24.68 | `reports/mab/ttl_200q_qwen05b.json` |
+| Conflict Resolution SH (6k+32k, Qwen2.5-0.5B) | 200 | Pure RAG Baseline | `substring_exact_match` | 43.00 | — | 242.6 | 24.26 | `reports/mab/conflict_sh_200q_qwen05b.json` |
+| Conflict Resolution SH (6k+32k, Qwen2.5-0.5B) | 200 | Wake-Sleep Memory Agent | `substring_exact_match` | 73.50 | — | 256.9 | 23.94 | `reports/mab/conflict_sh_200q_qwen05b.json` |
+| Conflict Resolution SH (6k+32k, Qwen2.5-1.5B) | 200 | Pure RAG Baseline | `substring_exact_match` | 42.50 | — | 242.6 | 74.46 | `reports/mab/conflict_sh_200q_qwen15b.json` |
+| Conflict Resolution SH (6k+32k, Qwen2.5-1.5B) | 200 | Wake-Sleep Memory Agent | `substring_exact_match` | 83.00 | — | 257.4 | 67.30 | `reports/mab/conflict_sh_200q_qwen15b.json` |
+| Conflict Resolution MH (6k+32k, Qwen2.5-0.5B, Active-Graph) | 200 | Pure RAG Baseline | `substring_exact_match` | 2.00 | — | 256.0 | 60.84 | `reports/mab/conflict_mh_200q_qwen05b.json` |
+| Conflict Resolution MH (6k+32k, Qwen2.5-0.5B, Active-Graph) | 200 | Wake-Sleep Memory Agent | `substring_exact_match` | 50.50 | — | 293.9 | 44.77 | `reports/mab/conflict_mh_200q_qwen05b.json` |
+| Conflict Resolution MH (6k+32k, Qwen2.5-1.5B, Active-Graph) | 200 | Pure RAG Baseline | `substring_exact_match` | 3.50 | — | 256.0 | 78.52 | `reports/mab/conflict_mh_200q_qwen15b.json` |
+| Conflict Resolution MH (6k+32k, Qwen2.5-1.5B, Active-Graph) | 200 | Wake-Sleep Memory Agent | `substring_exact_match` | 50.00 | — | 293.9 | 51.67 | `reports/mab/conflict_mh_200q_qwen15b.json` |
+| Test-Time Learning (Banking77+Clinic150, Qwen2.5-0.5B) | 200 | Pure RAG Baseline | `exact_match` | 0.00 | 47.00 | 133.0 | 25.34 | `reports/mab/ttl_200q_qwen05b.json` |
+| Test-Time Learning (Banking77+Clinic150, Qwen2.5-0.5B) | 200 | Wake-Sleep Memory Agent | `exact_match` | 0.00 | 49.50 | 147.8 | 24.68 | `reports/mab/ttl_200q_qwen05b.json` |
 
 ## 2. Ablation A1 — Memory Source Attribution (3 Seeds)
 
@@ -123,3 +127,28 @@ Source: `reports/ablation/a8_merged_lora_and_budget.json` · Model: `F:/WakeSlee
 | Retrieval + StateMachine (No LoRA, top_k=1) | 0.00 ± 0.00 | 44.44 ± 0.00 | 188.50 ± 0.00 | 61.03 ± 3.42 |
 | Merged LoRA + Retrieval (Wake-Sleep, top_k=1) | 0.00 ± 0.00 | 25.00 ± 2.78 | 185.50 ± 0.00 | 57.74 ± 6.15 |
 | Retrieval + StateMachine (No LoRA, top_k=3 Reference) | 72.22 ± 0.00 | 83.33 ± 0.00 | 223.17 ± 0.00 | 59.27 ± 1.59 |
+
+## 10. Ablation A9 — Attention vs. MLP vs. Upper-Mid MLP LoRA (`Qwen2.5-1.5B`, Merged Serving, 3 Seeds)
+
+Source: `reports/ablation/a9_mlp_vs_attn_lora_qwen15b.json` · Model: `F:/WakeSleep/models/Qwen2.5-1.5B-Instruct` (`bf16_merged`) · Facts: `12` (`36` held-out queries) · Regression Set: `evals/regression_v1.jsonl` (n=500, baseline=61.00%)
+
+| Arm | Held-Out Acc (% mean ± std) | Prompt Tokens | Unmerged → Merged TTFT (ms) | General Post Acc (% mean ± std) | Forgetting Drop (% mean ± std) | Drop Upper 95% (% mean ± std) | Strict 1.5% Promoted |
+|---|---:|---:|---|---:|---:|---:|---:|
+| Retrieval + StateMachine (No LoRA) | 100.00 ± 0.00 | 73.64 | 65.69 ± 1.63 (base) | 61.00 | 0.00 | — | — |
+| `attn_qvko_r16_merged` | 76.85 ± 3.21 | 16.50 | 109.46 → 63.66 | 59.93 ± 0.61 | 1.07 ± 0.61 | 3.00 ± 0.53 | `0/3` |
+| `mlp_all_r16_merged` | 75.93 ± 5.79 | 16.50 | 105.22 → 64.48 | 60.07 ± 0.31 | 0.93 ± 0.31 | 2.73 ± 0.31 | `0/3` |
+| `mlp_upper14_r16_merged` | 84.26 ± 5.78 | 16.50 | 95.49 → 74.84 | 60.40 ± 0.20 | 0.60 ± 0.20 | 2.13 ± 0.23 | `0/3` |
+
+## 11. Ablation A10 — True Wake-Sleep CLS Synergy: Merged MLP-LoRA Parametric Bridge + 1-Hop `BAAI/bge-m3` StateMachine (3 Seeds)
+
+Source: `reports/ablation/a10_parametric_bridge_2hop.json` · Model: `F:/WakeSleep/models/Qwen2.5-1.5B-Instruct` (`bf16_merged`) · Embedder: `BAAI/bge-m3` · Bridges: `12` · Online Conflict Updates: `120` · 2-Hop Queries: `36`
+Parametric Hop-1 resolution/seed: `[100.0, 100.0, 100.0]` · 500-item regression baseline: `61.00%` · Bridge adapter mean drop: `0.40%` (Strict 1.5% promoted: `1/3`)
+
+| Arm | 2-Hop Acc (% mean ± std) | Prompt Tokens (mean ± std) | TTFT ms (mean ± std) |
+|---|---:|---:|---:|
+| Long-Context (All 132 Facts + Conflicts) | 2.78 ± 0.00 | 2098.33 ± 0.00 | 181.92 ± 0.00 |
+| Pure RAG (BAAI/bge-m3, top_k=3) | 8.33 ± 0.00 | 218.14 ± 0.00 | 68.64 ± 0.00 |
+| Retrieval + StateMachine (BAAI/bge-m3, 1-Hop, No LoRA) | 47.22 ± 0.00 | 224.06 ± 0.00 | 71.83 ± 0.00 |
+| Merged MLP-LoRA Only (No Retrieval) | 0.00 ± 0.00 | 11.67 ± 0.00 | 71.49 ± 8.73 |
+| Wake-Sleep CLS (Merged MLP-LoRA Bridge + 1-Hop BGE-M3 StateMachine) | 100.00 ± 0.00 | 224.11 ± 0.00 | 136.55 ± 5.12 |
+| 2-Hop Active-Graph StateMachine (BGE-M3, 2 DB Hops Reference) | 80.56 ± 0.00 | 222.92 ± 0.00 | 66.08 ± 0.00 |

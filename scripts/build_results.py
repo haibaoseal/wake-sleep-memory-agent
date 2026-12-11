@@ -39,9 +39,11 @@ def build_results_markdown() -> str:
     lines.append("## 1. Official MemoryAgentBench Evaluation (≥200 Queries per Task)")
     lines.append("")
     mab_files = [
-        ("Conflict Resolution (Single-Hop, 6k+32k)", ROOT / "reports/mab/conflict_sh_200q_qwen05b.json"),
-        ("Conflict Resolution (Multi-Hop, 6k+32k)", ROOT / "reports/mab/conflict_mh_200q_qwen05b.json"),
-        ("Test-Time Learning (Banking77+Clinic150)", ROOT / "reports/mab/ttl_200q_qwen05b.json"),
+        ("Conflict Resolution SH (6k+32k, Qwen2.5-0.5B)", ROOT / "reports/mab/conflict_sh_200q_qwen05b.json"),
+        ("Conflict Resolution SH (6k+32k, Qwen2.5-1.5B)", ROOT / "reports/mab/conflict_sh_200q_qwen15b.json"),
+        ("Conflict Resolution MH (6k+32k, Qwen2.5-0.5B, Active-Graph)", ROOT / "reports/mab/conflict_mh_200q_qwen05b.json"),
+        ("Conflict Resolution MH (6k+32k, Qwen2.5-1.5B, Active-Graph)", ROOT / "reports/mab/conflict_mh_200q_qwen15b.json"),
+        ("Test-Time Learning (Banking77+Clinic150, Qwen2.5-0.5B)", ROOT / "reports/mab/ttl_200q_qwen05b.json"),
     ]
     lines.append(
         "| Task | Queries | Method | Official Metric | Official Score (%) | Label-Norm EM (%) | Avg Chat Tokens | Avg TTFT (ms) | Source JSON |"
@@ -270,6 +272,70 @@ def build_results_markdown() -> str:
             lines.append(
                 f"| {arm} | {_fmt_ms(stats['both_facts_em_pct'])} | {_fmt_ms(stats['per_fact_recall_pct'])} "
                 f"| {_fmt_ms(stats['prompt_tokens'])} | {_fmt_ms(stats['ttft_ms'])} |"
+            )
+        lines.append("")
+
+    # --- Section 10: A9 Layer-Targeted MLP vs Attention LoRA on Qwen2.5-1.5B ---
+    a9 = _load(ROOT / "reports/ablation/a9_mlp_vs_attn_lora_qwen15b.json")
+    if a9:
+        lines.append(
+            "## 10. Ablation A9 — Attention vs. MLP vs. Upper-Mid MLP LoRA (`Qwen2.5-1.5B`, Merged Serving, 3 Seeds)"
+        )
+        lines.append("")
+        lines.append(
+            f"Source: `reports/ablation/a9_mlp_vs_attn_lora_qwen15b.json` · Model: `{a9['model']}` (`{a9['precision']}`) · "
+            f"Facts: `{a9['num_facts']}` (`{a9['num_held_out_queries']}` held-out queries) · "
+            f"Regression Set: `{a9['regression_source']}` (n={a9['regression_eval_items']}, baseline={a9['baseline_general_acc_pct']:.2f}%)"
+        )
+        lines.append("")
+        lines.append(
+            "| Arm | Held-Out Acc (% mean ± std) | Prompt Tokens | Unmerged → Merged TTFT (ms) "
+            "| General Post Acc (% mean ± std) | Forgetting Drop (% mean ± std) | Drop Upper 95% (% mean ± std) | Strict 1.5% Promoted |"
+        )
+        lines.append("|---|---:|---:|---|---:|---:|---:|---:|")
+        for arm, stats in a9["summary"].items():
+            if "general_post_acc_pct" not in stats:
+                lines.append(
+                    f"| {arm} | {_fmt_ms(stats['zero_retrieval_acc_pct'])} | {stats['prompt_tokens']['mean']:.2f} "
+                    f"| {stats['merged_ttft_ms']['mean']:.2f} ± {stats['merged_ttft_ms']['std']:.2f} (base) "
+                    f"| {a9['baseline_general_acc_pct']:.2f} | 0.00 | — | — |"
+                )
+            else:
+                lines.append(
+                    f"| `{arm}` | {_fmt_ms(stats['zero_retrieval_acc_pct'])} | {stats['prompt_tokens']['mean']:.2f} "
+                    f"| {stats['unmerged_ttft_ms']['mean']:.2f} → {stats['merged_ttft_ms']['mean']:.2f} "
+                    f"| {_fmt_ms(stats['general_post_acc_pct'])} | {_fmt_ms(stats['general_drop_pct'])} "
+                    f"| {_fmt_ms(stats['drop_upper_95_pct'])} | `{stats['promoted_count']}/{stats['total_seeds']}` |"
+                )
+        lines.append("")
+
+    # --- Section 11: A10 Wake-Sleep CLS Parametric Bridge + BGE-M3 StateMachine ---
+    a10 = _load(ROOT / "reports/ablation/a10_parametric_bridge_2hop.json")
+    if a10:
+        lines.append(
+            "## 11. Ablation A10 — True Wake-Sleep CLS Synergy: Merged MLP-LoRA Parametric Bridge + 1-Hop `BAAI/bge-m3` StateMachine (3 Seeds)"
+        )
+        lines.append("")
+        reg_runs = a10.get("bridge_adapter_regression_per_seed", [])
+        reg_drops = [r["general_drop_pct"] for r in reg_runs]
+        mean_drop = sum(reg_drops) / len(reg_drops) if reg_drops else 0.0
+        lines.append(
+            f"Source: `reports/ablation/a10_parametric_bridge_2hop.json` · Model: `{a10['model']}` (`{a10['precision']}`) · "
+            f"Embedder: `{a10['embedder']}` · Bridges: `{a10['num_alias_bridges']}` · Online Conflict Updates: `{a10['num_online_conflict_updates']}` · "
+            f"2-Hop Queries: `{a10['num_2hop_queries']}`"
+        )
+        lines.append(
+            f"Parametric Hop-1 resolution/seed: `{a10['parametric_bridge_resolution_acc_per_seed']}` · "
+            f"500-item regression baseline: `{a10['baseline_general_acc_pct']:.2f}%` · "
+            f"Bridge adapter mean drop: `{mean_drop:.2f}%` (Strict 1.5% promoted: `{a10['bridge_adapter_promoted_count']}/{len(reg_runs)}`)"
+        )
+        lines.append("")
+        lines.append("| Arm | 2-Hop Acc (% mean ± std) | Prompt Tokens (mean ± std) | TTFT ms (mean ± std) |")
+        lines.append("|---|---:|---:|---:|")
+        for arm, stats in a10["summary"].items():
+            lines.append(
+                f"| {arm} | {_fmt_ms(stats['accuracy_pct'])} | {_fmt_ms(stats['prompt_tokens'])} "
+                f"| {_fmt_ms(stats['ttft_ms'])} |"
             )
         lines.append("")
 
