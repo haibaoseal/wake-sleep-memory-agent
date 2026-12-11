@@ -1,0 +1,19 @@
+{
+  "dataset": "evals/natural_dialogue_conflicts_v1.jsonl",
+  "sha256_lf": "bb1776ff0137a955757ff465e700bb3e3e526a5e88287a07efec09bb28565745",
+  "num_scenarios": 30,
+  "num_queries": 60,
+  "languages": {
+    "zh": 10,
+    "en": 10,
+    "bilingual": 10
+  },
+  "phenomena": [
+    "coreference",
+    "temporal_shift",
+    "numeric_shift",
+    "negation",
+    "multi_fact",
+    "conflict"
+  ]
+}

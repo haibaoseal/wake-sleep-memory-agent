@@ -597,6 +597,53 @@ class EpisodicMemoryDB:
 
         return record, deprecated_ids
 
+    def deprecate_by_entity_key(
+        self,
+        entity_key: str,
+        reason: str = "dialogue_negation",
+        consolidation_cycle: int = 0,
+    ) -> list[str]:
+        """Explicitly mark ACTIVE/CONSOLIDATED records matching `entity_key` as DEPRECATED."""
+        norm_key = entity_key.strip().lower()
+        now = time.time()
+        deprecated_ids: list[str] = []
+        with self._conn:
+            cur = self._conn.cursor()
+            rows = cur.execute(
+                """
+                SELECT memory_id, entity_key, status
+                FROM memories
+                WHERE (entity_key = ? OR conflict_group = ?)
+                  AND status != ?
+                """,
+                (norm_key, norm_key, MemoryStatus.DEPRECATED.value),
+            ).fetchall()
+            for row in rows:
+                mid = str(row["memory_id"])
+                old_status = str(row["status"])
+                cur.execute(
+                    "UPDATE memories SET status = ? WHERE memory_id = ?",
+                    (MemoryStatus.DEPRECATED.value, mid),
+                )
+                self._log_transition_cur(
+                    cur,
+                    memory_id=mid,
+                    entity_key=str(row["entity_key"]),
+                    old_status=old_status,
+                    new_status=MemoryStatus.DEPRECATED.value,
+                    reason=reason,
+                    cycle=consolidation_cycle,
+                    timestamp=now,
+                )
+                deprecated_ids.append(mid)
+            if deprecated_ids:
+                self._qdrant.set_payload(
+                    collection_name=self._collection,
+                    payload={"status": MemoryStatus.DEPRECATED.value},
+                    points=[_memory_id_to_point_id(mid) for mid in deprecated_ids],
+                )
+        return deprecated_ids
+
     def reconcile(self) -> dict[str, int]:
         """Reconcile Qdrant vector index against SQLite ground truth.
 
