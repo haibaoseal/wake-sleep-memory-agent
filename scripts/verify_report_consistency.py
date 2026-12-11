@@ -140,6 +140,49 @@ def _check_committed_reports_and_readme(errors: list[str]) -> None:
                 f"README.md missing A10 metrics ({cls_acc}, {rag_acc}, {sm1_acc}, {sm2_acc}) from {a10.relative_to(ROOT)}"
             )
 
+    a10_eq = ROOT / "reports" / "ablation" / "a10_equal_compute_control.json"
+    if a10_eq.exists():
+        data = json.loads(a10_eq.read_text(encoding="utf-8"))
+        rag2 = f"{data['summary']['Equal-Compute 2-Pass Pure RAG (bge-m3, 2 LLM calls)']['accuracy_pct']['mean']:.2f}"
+        sm2p = f"{data['summary']['Equal-Compute 2-Pass Retrieval + StateMachine (bge-m3, 2 LLM calls)']['accuracy_pct']['mean']:.2f}"
+        if rag2 not in readme or sm2p not in readme:
+            errors.append(
+                f"README.md missing A10 equal-compute baselines ({rag2}, {sm2p}) from {a10_eq.relative_to(ROOT)}"
+            )
+
+    a11 = ROOT / "reports" / "ablation" / "a11_scaling_100_aliases.json"
+    if a11.exists():
+        data = json.loads(a11.read_text(encoding="utf-8"))
+        b100 = f"{data['results']['Wake-Sleep CLS (L14-27 r=32 Merged MLP Bridge + 1-Hop SM, 0 alias rows)']['parametric_bridge_acc_pct']:.1f}"
+        g100 = f"{data['results']['2-Hop Active-Graph StateMachine (bge-m3, 1 LLM call)']['accuracy_pct']:.1f}"
+        if b100 not in readme or g100 not in readme:
+            errors.append(
+                f"README.md missing A11 100-alias scaling metrics ({b100}, {g100}) from {a11.relative_to(ROOT)}"
+            )
+
+    a12 = ROOT / "reports" / "ablation" / "a12_natural_dialogue_15b.json"
+    if a12.exists():
+        data = json.loads(a12.read_text(encoding="utf-8"))
+        v2_raw = f"{data['v2_test_results']['no_extraction_raw_rag']['overall_pct']:.2f}"
+        dlg_raw = f"{data['natural_dialogue_results']['no_extraction_raw_rag']['overall_pct']:.2f}"
+        dlg_ext = f"{data['natural_dialogue_results']['llm_15b_structured_extractor']['overall_pct']:.2f}"
+        if any(x not in readme for x in (v2_raw, dlg_raw, dlg_ext)):
+            errors.append(
+                f"README.md missing A12 dialogue metrics ({v2_raw}, {dlg_raw}, {dlg_ext}) from {a12.relative_to(ROOT)}"
+            )
+
+    perf = ROOT / "reports" / "perf" / "memory_scale_latency.json"
+    if perf.exists():
+        data = json.loads(perf.read_text(encoding="utf-8"))
+        r100k = [r for r in data["results"] if r["num_memories"] == 100000]
+        if r100k:
+            p50 = f"{r100k[0]['indexed_btree_1hop']['p50_ms']:.3f}"
+            leg = f"{r100k[0]['legacy_like_scan']['p50_ms']:.2f}"
+            if p50 not in readme or leg not in readme:
+                errors.append(
+                    f"README.md missing 100k latency metrics ({p50}, {leg}) from {perf.relative_to(ROOT)}"
+                )
+
 
 def _check_simulated_outputs(errors: list[str]) -> None:
     outputs_dir = ROOT / "outputs"

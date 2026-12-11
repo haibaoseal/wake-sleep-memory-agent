@@ -1,0 +1,49 @@
+{
+  "experiment": "A11_scaling_100_aliases_unseen_styles",
+  "git_commit": "7f1ead9",
+  "seed": 42,
+  "simulated": false,
+  "model": "F:/WakeSleep/models/Qwen2.5-1.5B-Instruct",
+  "precision": "bf16_merged",
+  "embedder": "BAAI/bge-m3",
+  "num_alias_bridges": 100,
+  "num_online_conflict_updates": 200,
+  "num_unseen_2hop_queries": 100,
+  "num_unseen_query_styles": 5,
+  "regression_source": "evals/regression_v1.jsonl",
+  "regression_eval_items": 500,
+  "baseline_general_acc_pct": 61.0,
+  "results": {
+    "Pure RAG (bge-m3, 1-Pass)": {
+      "accuracy_pct": 32.0,
+      "e2e_ms": 1121.33
+    },
+    "Equal-Compute 2-Pass Pure RAG (bge-m3)": {
+      "accuracy_pct": 49.0,
+      "e2e_ms": 1929.76
+    },
+    "1-Hop Retrieval + StateMachine (bge-m3)": {
+      "accuracy_pct": 87.0,
+      "e2e_ms": 1295.02
+    },
+    "Equal-Compute 2-Pass Retrieval + StateMachine (bge-m3)": {
+      "accuracy_pct": 100.0,
+      "e2e_ms": 2290.44
+    },
+    "2-Hop Active-Graph StateMachine (bge-m3, 1 LLM call)": {
+      "accuracy_pct": 92.0,
+      "e2e_ms": 439.14
+    },
+    "Wake-Sleep CLS (L14-27 r=32 Merged MLP Bridge + 1-Hop SM, 0 alias rows)": {
+      "accuracy_pct": 86.0,
+      "parametric_bridge_acc_pct": 23.0,
+      "e2e_ms": 1733.68,
+      "train_sec": 671.34,
+      "train_loss": 1.8884,
+      "general_post_acc_pct": 60.2,
+      "general_drop_pct": 0.8,
+      "drop_upper_95_pct": 2.4,
+      "mcnemar_p": 0.541256
+    }
+  }
+}

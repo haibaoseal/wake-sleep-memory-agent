@@ -1,0 +1,176 @@
+{
+  "experiment": "A10_equal_compute_control",
+  "git_commit": "7f1ead9",
+  "seeds": [
+    42,
+    1337,
+    2026
+  ],
+  "simulated": false,
+  "model": "F:/WakeSleep/models/Qwen2.5-1.5B-Instruct",
+  "precision": "bf16_merged",
+  "embedder": "BAAI/bge-m3",
+  "production_code_path": "WakeSleepMemoryAgent.query(use_parametric_bridge=True)",
+  "num_alias_bridges": 12,
+  "num_online_conflict_updates": 120,
+  "num_2hop_queries": 36,
+  "summary": {
+    "Long-Context (1 LLM call)": {
+      "accuracy_pct": {
+        "mean": 2.78,
+        "std": 0.0
+      },
+      "total_prompt_tokens": {
+        "mean": 193.67,
+        "std": 0.0
+      },
+      "ttft_ms": {
+        "mean": 187.17,
+        "std": 0.0
+      },
+      "e2e_ms": {
+        "mean": 325.84,
+        "std": 0.0
+      },
+      "llm_calls": 1,
+      "db_queries": 0,
+      "alias_rows_in_db": 12
+    },
+    "Pure RAG (bge-m3, 1 LLM call)": {
+      "accuracy_pct": {
+        "mean": 8.33,
+        "std": 0.0
+      },
+      "total_prompt_tokens": {
+        "mean": 247.14,
+        "std": 0.0
+      },
+      "ttft_ms": {
+        "mean": 26.26,
+        "std": 0.0
+      },
+      "e2e_ms": {
+        "mean": 212.01,
+        "std": 0.0
+      },
+      "llm_calls": 1,
+      "db_queries": 1,
+      "alias_rows_in_db": 12
+    },
+    "Equal-Compute 2-Pass Pure RAG (bge-m3, 2 LLM calls)": {
+      "accuracy_pct": {
+        "mean": 30.56,
+        "std": 0.0
+      },
+      "total_prompt_tokens": {
+        "mean": 345.31,
+        "std": 0.0
+      },
+      "ttft_ms": {
+        "mean": 50.13,
+        "std": 0.0
+      },
+      "e2e_ms": {
+        "mean": 370.67,
+        "std": 0.0
+      },
+      "llm_calls": 2,
+      "db_queries": 2,
+      "alias_rows_in_db": 12
+    },
+    "1-Hop Retrieval + StateMachine (bge-m3, 1 LLM call)": {
+      "accuracy_pct": {
+        "mean": 47.22,
+        "std": 0.0
+      },
+      "total_prompt_tokens": {
+        "mean": 224.06,
+        "std": 0.0
+      },
+      "ttft_ms": {
+        "mean": 37.67,
+        "std": 0.0
+      },
+      "e2e_ms": {
+        "mean": 234.49,
+        "std": 0.0
+      },
+      "llm_calls": 1,
+      "db_queries": 1,
+      "alias_rows_in_db": 12
+    },
+    "Equal-Compute 2-Pass Retrieval + StateMachine (bge-m3, 2 LLM calls)": {
+      "accuracy_pct": {
+        "mean": 97.22,
+        "std": 0.0
+      },
+      "total_prompt_tokens": {
+        "mean": 338.5,
+        "std": 0.0
+      },
+      "ttft_ms": {
+        "mean": 54.76,
+        "std": 0.0
+      },
+      "e2e_ms": {
+        "mean": 388.29,
+        "std": 0.0
+      },
+      "llm_calls": 2,
+      "db_queries": 2,
+      "alias_rows_in_db": 12
+    },
+    "2-Hop Active-Graph StateMachine (bge-m3, 1 LLM call, 2 DB hops)": {
+      "accuracy_pct": {
+        "mean": 80.56,
+        "std": 0.0
+      },
+      "total_prompt_tokens": {
+        "mean": 222.92,
+        "std": 0.0
+      },
+      "ttft_ms": {
+        "mean": 30.75,
+        "std": 0.0
+      },
+      "e2e_ms": {
+        "mean": 206.04,
+        "std": 0.0
+      },
+      "llm_calls": 1,
+      "db_queries": 2,
+      "alias_rows_in_db": 12
+    },
+    "Wake-Sleep CLS via Production Agent (L14-27 Merged MLP Bridge + 1-Hop SM)": {
+      "accuracy_pct": {
+        "mean": 100.0,
+        "std": 0.0
+      },
+      "total_prompt_tokens": {
+        "mean": 263.44,
+        "std": 0.0
+      },
+      "ttft_ms": {
+        "mean": 116.13,
+        "std": 21.85
+      },
+      "e2e_ms": {
+        "mean": 978.09,
+        "std": 292.27
+      },
+      "llm_calls": 2,
+      "db_queries": 1,
+      "alias_rows_in_db": 0,
+      "per_seed_accuracy": [
+        100.0,
+        100.0,
+        100.0
+      ],
+      "parametric_bridge_resolution_acc_per_seed": [
+        100.0,
+        100.0,
+        100.0
+      ]
+    }
+  }
+}

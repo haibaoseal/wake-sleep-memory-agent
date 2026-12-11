@@ -152,3 +152,53 @@ Parametric Hop-1 resolution/seed: `[100.0, 100.0, 100.0]` · 500-item regression
 | Merged MLP-LoRA Only (No Retrieval) | 0.00 ± 0.00 | 11.67 ± 0.00 | 71.49 ± 8.73 |
 | Wake-Sleep CLS (Merged MLP-LoRA Bridge + 1-Hop BGE-M3 StateMachine) | 100.00 ± 0.00 | 224.11 ± 0.00 | 136.55 ± 5.12 |
 | 2-Hop Active-Graph StateMachine (BGE-M3, 2 DB Hops Reference) | 80.56 ± 0.00 | 222.92 ± 0.00 | 66.08 ± 0.00 |
+
+## 12. Ablation A10-EqualCompute — 2-Pass Retrieval Baselines vs. Production `WakeSleepMemoryAgent.query()` (3 Seeds)
+
+Source: `reports/ablation/a10_equal_compute_control.json` · Model: `F:/WakeSleep/models/Qwen2.5-1.5B-Instruct` (`bf16_merged`) · Code path: `WakeSleepMemoryAgent.query(use_parametric_bridge=True)` · Bridges: `12` · Queries: `36`
+
+| Arm | LLM Calls | DB Queries | Alias Rows | 2-Hop Acc (% mean ± std) | Total Prompt Tokens | TTFT (ms) | E2E (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Long-Context (1 LLM call) | 1 | 0 | 12 | 2.78 ± 0.00 | 193.67 ± 0.00 | 187.17 ± 0.00 | 325.84 ± 0.00 |
+| Pure RAG (bge-m3, 1 LLM call) | 1 | 1 | 12 | 8.33 ± 0.00 | 247.14 ± 0.00 | 26.26 ± 0.00 | 212.01 ± 0.00 |
+| Equal-Compute 2-Pass Pure RAG (bge-m3, 2 LLM calls) | 2 | 2 | 12 | 30.56 ± 0.00 | 345.31 ± 0.00 | 50.13 ± 0.00 | 370.67 ± 0.00 |
+| 1-Hop Retrieval + StateMachine (bge-m3, 1 LLM call) | 1 | 1 | 12 | 47.22 ± 0.00 | 224.06 ± 0.00 | 37.67 ± 0.00 | 234.49 ± 0.00 |
+| Equal-Compute 2-Pass Retrieval + StateMachine (bge-m3, 2 LLM calls) | 2 | 2 | 12 | 97.22 ± 0.00 | 338.50 ± 0.00 | 54.76 ± 0.00 | 388.29 ± 0.00 |
+| 2-Hop Active-Graph StateMachine (bge-m3, 1 LLM call, 2 DB hops) | 1 | 2 | 12 | 80.56 ± 0.00 | 222.92 ± 0.00 | 30.75 ± 0.00 | 206.04 ± 0.00 |
+| Wake-Sleep CLS via Production Agent (L14-27 Merged MLP Bridge + 1-Hop SM) | 2 | 1 | 0 | 100.00 ± 0.00 | 263.44 ± 0.00 | 116.13 ± 21.85 | 978.09 ± 292.27 |
+
+## 13. Ablation A11 — Scaling to 100 Aliases & 5 Unseen Query Styles (`Qwen2.5-1.5B`, `BAAI/bge-m3`)
+
+Source: `reports/ablation/a11_scaling_100_aliases.json` · Model: `F:/WakeSleep/models/Qwen2.5-1.5B-Instruct` · Aliases: `100` · Online Updates: `200` · Unseen Queries: `100` (5 styles) · 500-item Reg Baseline: `61.00%`
+
+| Arm | 2-Hop Acc (%) | Parametric Bridge Acc (%) | E2E (ms) | 500-Item Drop (%) |
+|---|---:|---:|---:|---:|
+| Pure RAG (bge-m3, 1-Pass) | 32.00 | — | 1121.33 | — |
+| Equal-Compute 2-Pass Pure RAG (bge-m3) | 49.00 | — | 1929.76 | — |
+| 1-Hop Retrieval + StateMachine (bge-m3) | 87.00 | — | 1295.02 | — |
+| Equal-Compute 2-Pass Retrieval + StateMachine (bge-m3) | 100.00 | — | 2290.44 | — |
+| 2-Hop Active-Graph StateMachine (bge-m3, 1 LLM call) | 92.00 | — | 439.14 | — |
+| Wake-Sleep CLS (L14-27 r=32 Merged MLP Bridge + 1-Hop SM, 0 alias rows) | 86.00 | 23.00 | 1733.68 | 0.80 |
+
+## 14. Ablation A12 — Natural Bilingual Dialogue & Held-Out Free-Text (`Qwen2.5-1.5B`, `BAAI/bge-m3`)
+
+Source: `reports/ablation/a12_natural_dialogue_15b.json` · Model: `F:/WakeSleep/models/Qwen2.5-1.5B-Instruct` (`bf16`) · Datasets: `evals/free_text_conflicts_v2_test.jsonl` (`n=105`) & `evals/natural_dialogue_conflicts_v1.jsonl` (`30` scenarios / `60` queries)
+
+| Benchmark | Mode | Overall (%) | English (%) | Chinese (%) | Bilingual (%) |
+|---|---|---:|---:|---:|---:|
+| `v2_test` (105q) | `no_extraction_raw_rag` | 60.95 | 34.29 | 74.29 | 74.29 |
+| `v2_test` (105q) | `frozen_regex_state_machine` | 58.10 | 34.29 | 65.71 | 74.29 |
+| `v2_test` (105q) | `llm_15b_structured_extractor` | 40.00 | 34.29 | 34.29 | 51.43 |
+| `natural_dialogue_v1` (60q) | `no_extraction_raw_rag` | 83.33 | 95.00 | 85.00 | 70.00 |
+| `natural_dialogue_v1` (60q) | `frozen_regex_state_machine` | 83.33 | 95.00 | 85.00 | 70.00 |
+| `natural_dialogue_v1` (60q) | `llm_15b_structured_extractor` | 53.33 | 50.00 | 60.00 | 50.00 |
+
+## 15. Engineering Benchmark — SQLite B-Tree Entity Index Latency (1k / 10k / 100k Memories)
+
+Source: `reports/perf/memory_scale_latency.json` · Storage: `SQLite3 + idx_memory_entity_terms_term (migration 0002)` · Queries/scale: `200`
+
+| Memories | Legacy LIKE P50 (ms) | Legacy LIKE P95 (ms) | Indexed 1-Hop P50 (ms) | Indexed 1-Hop P95 (ms) | Indexed 2-Hop P50 (ms) | Indexed 2-Hop P95 (ms) | Recall (%) |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1,000 | 0.38 | 0.55 | 0.187 | 0.317 | 0.389 | 0.738 | 100.0 |
+| 10,000 | 6.48 | 6.98 | 0.216 | 0.392 | 0.421 | 0.620 | 100.0 |
+| 100,000 | 66.94 | 69.52 | 0.213 | 0.378 | 0.431 | 0.686 | 100.0 |

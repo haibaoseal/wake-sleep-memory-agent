@@ -1,0 +1,55 @@
+{
+  "experiment": "A12_natural_dialogue_15b",
+  "git_commit": "7f1ead9",
+  "simulated": false,
+  "model": "F:/WakeSleep/models/Qwen2.5-1.5B-Instruct",
+  "precision": "bf16",
+  "embedder": "BAAI/bge-m3",
+  "v2_test_dataset": "evals/free_text_conflicts_v2_test.jsonl",
+  "v2_test_sha256": "37103a1e00f98516e0272c3f793cb17cd368b6974ae22942d8712438b11e23a2",
+  "v2_test_items": 105,
+  "v2_test_results": {
+    "no_extraction_raw_rag": {
+      "overall_pct": 60.95,
+      "en_pct": 34.29,
+      "zh_pct": 74.29,
+      "bilingual_pct": 74.29
+    },
+    "frozen_regex_state_machine": {
+      "overall_pct": 58.1,
+      "en_pct": 34.29,
+      "zh_pct": 65.71,
+      "bilingual_pct": 74.29
+    },
+    "llm_15b_structured_extractor": {
+      "overall_pct": 40.0,
+      "en_pct": 34.29,
+      "zh_pct": 34.29,
+      "bilingual_pct": 51.43
+    }
+  },
+  "natural_dialogue_dataset": "evals/natural_dialogue_conflicts_v1.jsonl",
+  "natural_dialogue_sha256": "bb1776ff0137a955757ff465e700bb3e3e526a5e88287a07efec09bb28565745",
+  "natural_dialogue_scenarios": 30,
+  "natural_dialogue_queries": 60,
+  "natural_dialogue_results": {
+    "no_extraction_raw_rag": {
+      "overall_pct": 83.33,
+      "en_pct": 95.0,
+      "zh_pct": 85.0,
+      "bilingual_pct": 70.0
+    },
+    "frozen_regex_state_machine": {
+      "overall_pct": 83.33,
+      "en_pct": 95.0,
+      "zh_pct": 85.0,
+      "bilingual_pct": 70.0
+    },
+    "llm_15b_structured_extractor": {
+      "overall_pct": 53.33,
+      "en_pct": 50.0,
+      "zh_pct": 60.0,
+      "bilingual_pct": 50.0
+    }
+  }
+}

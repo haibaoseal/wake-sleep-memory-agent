@@ -339,6 +339,103 @@ def build_results_markdown() -> str:
             )
         lines.append("")
 
+    # --- Section 12: A10 Equal-Compute 2-Pass Control (Production Online Path) ---
+    a10_eq = _load(ROOT / "reports/ablation/a10_equal_compute_control.json")
+    if a10_eq:
+        lines.append(
+            "## 12. Ablation A10-EqualCompute — 2-Pass Retrieval Baselines vs. Production `WakeSleepMemoryAgent.query()` (3 Seeds)"
+        )
+        lines.append("")
+        lines.append(
+            f"Source: `reports/ablation/a10_equal_compute_control.json` · Model: `{a10_eq['model']}` (`{a10_eq['precision']}`) · "
+            f"Code path: `{a10_eq['production_code_path']}` · Bridges: `{a10_eq['num_alias_bridges']}` · Queries: `{a10_eq['num_2hop_queries']}`"
+        )
+        lines.append("")
+        lines.append(
+            "| Arm | LLM Calls | DB Queries | Alias Rows | 2-Hop Acc (% mean ± std) | Total Prompt Tokens | TTFT (ms) | E2E (ms) |"
+        )
+        lines.append("|---|---:|---:|---:|---:|---:|---:|---:|")
+        for arm, stats in a10_eq["summary"].items():
+            lines.append(
+                f"| {arm} | {stats['llm_calls']} | {stats['db_queries']} | {stats['alias_rows_in_db']} "
+                f"| {_fmt_ms(stats['accuracy_pct'])} | {_fmt_ms(stats['total_prompt_tokens'])} "
+                f"| {_fmt_ms(stats['ttft_ms'])} | {_fmt_ms(stats['e2e_ms'])} |"
+            )
+        lines.append("")
+
+    # --- Section 13: A11 100-Alias Scaling & 5 Unseen Query Styles ---
+    a11 = _load(ROOT / "reports/ablation/a11_scaling_100_aliases.json")
+    if a11:
+        lines.append(
+            "## 13. Ablation A11 — Scaling to 100 Aliases & 5 Unseen Query Styles (`Qwen2.5-1.5B`, `BAAI/bge-m3`)"
+        )
+        lines.append("")
+        lines.append(
+            f"Source: `reports/ablation/a11_scaling_100_aliases.json` · Model: `{a11['model']}` · "
+            f"Aliases: `{a11['num_alias_bridges']}` · Online Updates: `{a11['num_online_conflict_updates']}` · "
+            f"Unseen Queries: `{a11['num_unseen_2hop_queries']}` ({a11['num_unseen_query_styles']} styles) · "
+            f"500-item Reg Baseline: `{a11['baseline_general_acc_pct']:.2f}%`"
+        )
+        lines.append("")
+        lines.append("| Arm | 2-Hop Acc (%) | Parametric Bridge Acc (%) | E2E (ms) | 500-Item Drop (%) |")
+        lines.append("|---|---:|---:|---:|---:|")
+        for arm, stats in a11["results"].items():
+            b_acc = f"{stats['parametric_bridge_acc_pct']:.2f}" if "parametric_bridge_acc_pct" in stats else "—"
+            drop = f"{stats['general_drop_pct']:.2f}" if "general_drop_pct" in stats else "—"
+            lines.append(
+                f"| {arm} | {stats['accuracy_pct']:.2f} | {b_acc} | {stats['e2e_ms']:.2f} | {drop} |"
+            )
+        lines.append("")
+
+    # --- Section 14: A12 Natural Bilingual Dialogue & Free-Text (Qwen2.5-1.5B) ---
+    a12 = _load(ROOT / "reports/ablation/a12_natural_dialogue_15b.json")
+    if a12:
+        lines.append(
+            "## 14. Ablation A12 — Natural Bilingual Dialogue & Held-Out Free-Text (`Qwen2.5-1.5B`, `BAAI/bge-m3`)"
+        )
+        lines.append("")
+        lines.append(
+            f"Source: `reports/ablation/a12_natural_dialogue_15b.json` · Model: `{a12['model']}` (`{a12['precision']}`) · "
+            f"Datasets: `{a12['v2_test_dataset']}` (`n={a12['v2_test_items']}`) & `{a12['natural_dialogue_dataset']}` (`{a12['natural_dialogue_scenarios']}` scenarios / `{a12['natural_dialogue_queries']}` queries)"
+        )
+        lines.append("")
+        lines.append("| Benchmark | Mode | Overall (%) | English (%) | Chinese (%) | Bilingual (%) |")
+        lines.append("|---|---|---:|---:|---:|---:|")
+        for mode, stats in a12["v2_test_results"].items():
+            lines.append(
+                f"| `v2_test` (105q) | `{mode}` | {stats['overall_pct']:.2f} | {stats['en_pct']:.2f} "
+                f"| {stats['zh_pct']:.2f} | {stats['bilingual_pct']:.2f} |"
+            )
+        for mode, stats in a12["natural_dialogue_results"].items():
+            lines.append(
+                f"| `natural_dialogue_v1` (60q) | `{mode}` | {stats['overall_pct']:.2f} | {stats['en_pct']:.2f} "
+                f"| {stats['zh_pct']:.2f} | {stats['bilingual_pct']:.2f} |"
+            )
+        lines.append("")
+
+    # --- Section 15: Storage Scale Latency Benchmark (1k / 10k / 100k Memories) ---
+    perf = _load(ROOT / "reports/perf/memory_scale_latency.json")
+    if perf:
+        lines.append("## 15. Engineering Benchmark — SQLite B-Tree Entity Index Latency (1k / 10k / 100k Memories)")
+        lines.append("")
+        lines.append(
+            f"Source: `reports/perf/memory_scale_latency.json` · Storage: `{perf['storage_engine']}` · "
+            f"Queries/scale: `{perf['num_queries_per_scale']}`"
+        )
+        lines.append("")
+        lines.append(
+            "| Memories | Legacy LIKE P50 (ms) | Legacy LIKE P95 (ms) | Indexed 1-Hop P50 (ms) | Indexed 1-Hop P95 (ms) | Indexed 2-Hop P50 (ms) | Indexed 2-Hop P95 (ms) | Recall (%) |"
+        )
+        lines.append("|---:|---:|---:|---:|---:|---:|---:|---:|")
+        for r in perf["results"]:
+            lines.append(
+                f"| {r['num_memories']:,} | {r['legacy_like_scan']['p50_ms']:.2f} | {r['legacy_like_scan']['p95_ms']:.2f} "
+                f"| {r['indexed_btree_1hop']['p50_ms']:.3f} | {r['indexed_btree_1hop']['p95_ms']:.3f} "
+                f"| {r['indexed_btree_2hop']['p50_ms']:.3f} | {r['indexed_btree_2hop']['p95_ms']:.3f} "
+                f"| {r['indexed_2hop_recall_pct']:.1f} |"
+            )
+        lines.append("")
+
     return "\n".join(lines).rstrip() + "\n"
 
 

@@ -2,7 +2,7 @@
 
 > Honest matrix modeled after `sentinel-mcp`. **Done** means a reviewer can run the listed command right now and verify the property. **Partial** means the mechanism exists with an explicit operational limit. **Planned** means not yet implemented.
 
-Last reviewed: 2026-12-11 · version `0.4.0`
+Last reviewed: 2026-12-11 · version `0.5.0`
 
 ## Scorecard
 
@@ -16,12 +16,14 @@ Last reviewed: 2026-12-11 · version `0.4.0`
 | **Dual-Write Consistency & Reconcile** | **Done** | `python -m pytest tests/test_phase4_reliability.py -k test_reconcile` | Hard crash between SQLite commit and Qdrant sync requires running `reconcile` |
 | **Hash-Chained Audit Log** | **Done** | `python -m pytest tests/test_phase4_reliability.py -k test_audit_chain` | Tail truncation requires external anchor; HMAC key is optional |
 | **Adapter Registry & Rollback CLI** | **Done** | `python -m pytest tests/test_phase4_reliability.py -k test_adapter_registry` | Local filesystem adapter storage only (no S3/artifact store) |
-| **Persistent Sleep Job Queue** | **Partial** | `python -m pytest tests/test_phase4_reliability.py -k test_sleep_job_queue` | Single-process queue; no distributed Celery/Redis worker pool |
-| **Observability (`/healthz`, `/readyz`, `/metrics`)** | **Done** | `python -m pytest tests/test_phase4_reliability.py -k test_v1_api` | No OpenTelemetry distributed tracing or pre-provisioned Grafana alerts |
-| **Anti-Leakage & Statistical Gate** | **Done** | `python -m pytest tests/test_no_leakage.py` | Paired bootstrap on small held-out sets (`n<10`) has coarse granularity |
-| **SFT Training Correctness & Anti-Forgetting** | **Done** | `python -m pytest tests/test_sft_training_correctness.py tests/test_self_distillation_and_selective_consolidation.py tests/test_multihop_active_graph.py` & `reports/ablation/a9_mlp_vs_attn_lora_qwen15b.json` | 4-bit NF4 & BF16 verified on Windows CUDA; unconfounded A2/A7 verify anti-forgetting (`0.40%` single-cycle; `3.00% → -0.07%` 5-cycle), A9 validates upper-mid MLP (`layers 14..27`, `84.26%` zero-retrieval, `0.60%` drop), and A10 validates 2-hop CLS synergy (`100.00%` vs `8.33%` Pure RAG / `80.56%` 2-Hop SM) |
+| **Online Parametric Bridge & E2E Latency** | **Done** | `python -m pytest tests/test_online_bridge_async_sleep_and_cas.py -k test_online_parametric_bridge` | Opt-in (`use_parametric_bridge` / `enable_parametric_bridge`); best suited for small hot-entity sets (`N <= ~12`) |
+| **Async Sleep Queue, Cancel & Version CAS** | **Done** | `python -m pytest tests/test_online_bridge_async_sleep_and_cas.py` | Single-process daemon worker thread (`POST /v1/sleep/jobs` -> `202`, `cancel`, SQLite generation CAS); no distributed Celery/Redis pool |
+| **B-Tree Entity Index & 100k Scale Latency** | **Done** | `python -m scripts.benchmark_memory_scale --scales 1000 10000 100000` (`reports/perf/memory_scale_latency.json`) | `0.213 ms` P50 / `0.378 ms` P95 at 100k rows (SQLite single-node); Qdrant remote sharding not tested |
+| **Observability (`/healthz`, `/readyz`, `/metrics`)** | **Done** | `python -m pytest tests/test_phase4_reliability.py tests/test_online_bridge_async_sleep_and_cas.py` | Exposes `ws_ttft_ms`, `ws_e2e_ms`, and `ws_parametric_bridge_hits_total`; no OpenTelemetry distributed tracing |
+| **Anti-Leakage & Statistical Gate** | **Done** | `python -m pytest tests/test_no_leakage.py` | Enforces template isolation & exact/normalized overlap checks; `n=500` has ~2 pp bootstrap half-width (`n>=1500` needed for 1.5% gate power) |
+| **SFT Training Correctness & Anti-Forgetting** | **Done** | `python -m pytest tests/test_sft_training_correctness.py tests/test_self_distillation_and_selective_consolidation.py tests/test_multihop_active_graph.py tests/test_dialogue_extractor.py` | Verified on `Qwen2.5-0.5B` & `1.5B` BF16/4-bit (`A1–A12`); LoRA bridge saturates by `N=100` (`23%` recall in `A11`) and 1.5B write-time dialogue JSON extraction trails raw RAG (`A12`) |
 | **Report-to-Code Consistency** | **Done** | `python scripts/verify_report_consistency.py` | Only checks committed JSONs under `reports/` |
-| **Test Suite Scale** | **Done** | `python -m pytest -q` (184 passed, 1 skipped on CPU; HF isolation test verified on CUDA) | No multi-replica chaos or soak test |
+| **Test Suite Scale** | **Done** | `python -m pytest -q` (191 passed, 1 skipped on CPU; HF isolation test verified on CUDA) | No multi-replica chaos or soak test |
 
 ## Deliberate Non-Claims
 
