@@ -313,7 +313,7 @@ def build_results_markdown() -> str:
     a10 = _load(ROOT / "reports/ablation/a10_parametric_bridge_2hop.json")
     if a10:
         lines.append(
-            "## 11. Ablation A10 — True Wake-Sleep CLS Synergy: Merged MLP-LoRA Parametric Bridge + 1-Hop `BAAI/bge-m3` StateMachine (3 Seeds)"
+            "## 11. Ablation A10 — Merged MLP-LoRA Parametric Bridge + 1-Hop `BAAI/bge-m3` StateMachine (3 Seeds)"
         )
         lines.append("")
         reg_runs = a10.get("bridge_adapter_regression_per_seed", [])
@@ -339,11 +339,11 @@ def build_results_markdown() -> str:
             )
         lines.append("")
 
-    # --- Section 12: A10 Equal-Compute 2-Pass Control (Production Online Path) ---
+    # --- Section 12: A10 Equal-Compute 2-Pass Control (Online Path) ---
     a10_eq = _load(ROOT / "reports/ablation/a10_equal_compute_control.json")
     if a10_eq:
         lines.append(
-            "## 12. Ablation A10-EqualCompute — 2-Pass Retrieval Baselines vs. Production `WakeSleepMemoryAgent.query()` (3 Seeds)"
+            "## 12. Ablation A10-EqualCompute — 2-Pass Retrieval Baselines vs. `WakeSleepMemoryAgent.query()` (3 Seeds)"
         )
         lines.append("")
         lines.append(

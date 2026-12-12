@@ -67,5 +67,5 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Verify committed reports match docs & configs
+      - name: Verify docs/EVIDENCE_MAP.md, generated results, metrics and configs
         run: python scripts/verify_report_consistency.py

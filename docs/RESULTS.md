@@ -139,7 +139,7 @@ Source: `reports/ablation/a9_mlp_vs_attn_lora_qwen15b.json` · Model: `F:/WakeSl
 | `mlp_all_r16_merged` | 75.93 ± 5.79 | 16.50 | 105.22 → 64.48 | 60.07 ± 0.31 | 0.93 ± 0.31 | 2.73 ± 0.31 | `0/3` |
 | `mlp_upper14_r16_merged` | 84.26 ± 5.78 | 16.50 | 95.49 → 74.84 | 60.40 ± 0.20 | 0.60 ± 0.20 | 2.13 ± 0.23 | `0/3` |
 
-## 11. Ablation A10 — True Wake-Sleep CLS Synergy: Merged MLP-LoRA Parametric Bridge + 1-Hop `BAAI/bge-m3` StateMachine (3 Seeds)
+## 11. Ablation A10 — Merged MLP-LoRA Parametric Bridge + 1-Hop `BAAI/bge-m3` StateMachine (3 Seeds)
 
 Source: `reports/ablation/a10_parametric_bridge_2hop.json` · Model: `F:/WakeSleep/models/Qwen2.5-1.5B-Instruct` (`bf16_merged`) · Embedder: `BAAI/bge-m3` · Bridges: `12` · Online Conflict Updates: `120` · 2-Hop Queries: `36`
 Parametric Hop-1 resolution/seed: `[100.0, 100.0, 100.0]` · 500-item regression baseline: `61.00%` · Bridge adapter mean drop: `0.40%` (Strict 1.5% promoted: `1/3`)
@@ -153,7 +153,7 @@ Parametric Hop-1 resolution/seed: `[100.0, 100.0, 100.0]` · 500-item regression
 | Wake-Sleep CLS (Merged MLP-LoRA Bridge + 1-Hop BGE-M3 StateMachine) | 100.00 ± 0.00 | 224.11 ± 0.00 | 136.55 ± 5.12 |
 | 2-Hop Active-Graph StateMachine (BGE-M3, 2 DB Hops Reference) | 80.56 ± 0.00 | 222.92 ± 0.00 | 66.08 ± 0.00 |
 
-## 12. Ablation A10-EqualCompute — 2-Pass Retrieval Baselines vs. Production `WakeSleepMemoryAgent.query()` (3 Seeds)
+## 12. Ablation A10-EqualCompute — 2-Pass Retrieval Baselines vs. `WakeSleepMemoryAgent.query()` (3 Seeds)
 
 Source: `reports/ablation/a10_equal_compute_control.json` · Model: `F:/WakeSleep/models/Qwen2.5-1.5B-Instruct` (`bf16_merged`) · Code path: `WakeSleepMemoryAgent.query(use_parametric_bridge=True)` · Bridges: `12` · Queries: `36`
 

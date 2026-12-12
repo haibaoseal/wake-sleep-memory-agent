@@ -384,13 +384,13 @@ def test_in_flight_query_finishes_on_original_backend(tmp_path, monkeypatch, swi
     service = app.state.service
     client = TestClient(app)
     old = service.agent.backend
-    entered, resume, unloaded = Event(), Event(), Event()
+    entered, allow_generation, unloaded = Event(), Event(), Event()
     original_generate = MockLoRABackend.generate
 
     def blocked_generate(self, *args, **kwargs):
         if self is old:
             entered.set()
-            assert resume.wait(15)
+            assert allow_generation.wait(15)
             assert not unloaded.is_set(), "The request's model was unloaded during generation"
         return original_generate(self, *args, **kwargs)
 
@@ -419,7 +419,7 @@ def test_in_flight_query_finishes_on_original_backend(tmp_path, monkeypatch, swi
                 newer = client.post("/v1/wake/query", json={"question": "Hello?"})
                 assert newer.json()["active_lora_version"] == "B"
             finally:
-                resume.set()
+                allow_generation.set()
             assert pending.result(timeout=15).json()["active_lora_version"] == "base"
     finally:
         service.agent.db.close()

@@ -2,8 +2,8 @@
 
 1. `a10_equal_compute` (`reports/ablation/a10_equal_compute_control.json`):
    Adds equal-compute 2-Pass Pure RAG and 2-Pass Retrieval+StateMachine baselines
-   (same 2-LLM-call budget as Wake-Sleep CLS!) and executes Wake-Sleep CLS through
-   the PRODUCTION `WakeSleepMemoryAgent.query(use_parametric_bridge=True)` path,
+   (two model calls per method) and executes Wake-Sleep CLS through
+   the online `WakeSleepMemoryAgent.query(use_parametric_bridge=True)` path,
    reporting accuracy, total Pass-1+Pass-2 tokens, model TTFT, and full e2e_ms.
 
 2. `a11_scaling_100` (`reports/ablation/a11_scaling_100_aliases.json`):
@@ -105,7 +105,7 @@ def run_a10_equal_compute(
     seeds: list[int],
     out_dir: Path,
 ) -> dict[str, Any]:
-    """Compare equal-compute 2-Pass RAG & 2-Pass SM against production WakeSleepMemoryAgent.query()."""
+    """Compare equal-compute 2-Pass RAG & 2-Pass SM against WakeSleepMemoryAgent.query()."""
     adapter = MABAdapter(cfg.project.third_party_mab_dir)
     tmpl = adapter.get_prompt_template("factconsolidation_sh_6k", "query", "rag")
     lc_tmpl = adapter.get_prompt_template("factconsolidation_sh_6k", "query", "Long_context_agent")
@@ -347,7 +347,7 @@ def run_a10_equal_compute(
 
     print("[A10-EqCompute] Deterministic arms:", json.dumps(det_arms, indent=2), flush=True)
 
-    # 7. Production WakeSleepMemoryAgent.query(use_parametric_bridge=True) with L14-27 Merged MLP-LoRA
+    # 7. Online WakeSleepMemoryAgent.query(use_parametric_bridge=True) with L14-27 Merged MLP-LoRA
     train_bridge_tmpls = (
         "Which real system does {subj} refer to?",
         "Identify the underlying system for internal codename {subj}.",

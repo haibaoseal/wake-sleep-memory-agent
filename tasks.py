@@ -45,6 +45,7 @@ def main() -> int:
             "--output", "reports/conflict-qwen05b-50q.json",
         ])
     if target == "report":
+        print("Checking docs/EVIDENCE_MAP.md, generated results and README metrics", flush=True)
         return _run([py, "-m", "scripts.verify_report_consistency"])
     if target == "ci":
         for step in ("lint", "typecheck", "test", "eval-mock", "report"):

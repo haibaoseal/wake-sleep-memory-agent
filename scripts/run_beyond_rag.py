@@ -8,12 +8,12 @@ A9 (`reports/ablation/a9_mlp_vs_attn_lora_qwen15b.json`):
   and full 500-item `evals/regression_v1.jsonl` statistical gate.
 
 A10 (`reports/ablation/a10_parametric_bridge_2hop.json`):
-  True Wake-Sleep CLS Synergy on 2-hop continual learning over 120+ dynamic conflicting
+  Two-hop continual learning over 120+ dynamic conflicting
   updates indexed with real `BAAI/bge-m3` embeddings (`top_k=3`):
     - Hop 1 (12 novel codename -> system bridges) consolidated during Sleep into Merged MLP-LoRA.
     - Hop 2 (120 streaming v1 -> v2 attribute updates) arrive ONLINE during Wake after Sleep.
   Compares Long-Context, Pure RAG (bge-m3), 1-Hop Retrieval+SM (bge-m3), Merged MLP-LoRA Only,
-  Wake-Sleep CLS (Merged MLP-LoRA Parametric Bridge + 1-Hop StateMachine), and honest
+  Wake-Sleep CLS (Merged MLP-LoRA Parametric Bridge + 1-Hop StateMachine), and the
   2-Hop Active-Graph StateMachine reference.
 """
 
@@ -301,7 +301,7 @@ def run_a9_mlp_vs_attn_lora(
 
 
 # ---------------------------------------------------------------------------
-# A10: True CLS Synergy — Merged MLP-LoRA Parametric Bridge + BGE-M3 StateMachine
+# A10: Merged MLP-LoRA Parametric Bridge + BGE-M3 StateMachine
 # ---------------------------------------------------------------------------
 
 def run_a10_parametric_bridge_2hop(

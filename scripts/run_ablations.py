@@ -680,7 +680,7 @@ def run_a6_gate_effectiveness(
     out_dir: Path,
     reg_items: int = 500,
 ) -> dict[str, Any]:
-    """Compare statistical gate vs bypass_gate on full 500 items with healthy vs truly degrading candidates."""
+    """Compare gate and bypass decisions for each candidate on all 500 regression items."""
     reg_eval = RegressionEvaluator.from_jsonl("evals/regression_v1.jsonl", max_items=reg_items)
     adapter = MABAdapter(cfg.project.third_party_mab_dir)
     base_reg_res = reg_eval.evaluate(gen.backend)

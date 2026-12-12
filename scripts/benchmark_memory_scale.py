@@ -135,7 +135,7 @@ def benchmark_scale(scales: list[int], num_queries: int, seed: int) -> dict[str,
                     if h2_found:
                         hop2_hits += 1
 
-                # 3. Legacy full-table LIKE '%...%' scan baseline (for honest before/after speedup)
+                # 3. Legacy full-table LIKE '%...%' scan baseline
                 legacy_n = min(num_queries, 50 if n_rows >= 100_000 else num_queries)
                 legacy_times: list[float] = []
                 for code, _ in queries[:legacy_n]:

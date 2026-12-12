@@ -18,7 +18,7 @@ User Question                                        ACTIVE Memories + Non-Test 
   -> Answer + ttft_ms + e2e_ms + /metrics              -> Atomic Publish / Manual Rollback + Audit Chain
 ```
 
-Every metric below is traced to committed JSON artifacts under `reports/` (see auto-generated [`docs/RESULTS.md`](docs/RESULTS.md), enforced by CI). Mock outputs are tagged `"simulated": true` and excluded from experimental claims.
+[Results](docs/RESULTS.md) is generated from the committed JSON reports. The [evidence map](docs/EVIDENCE_MAP.md) links each experiment to its inputs and reporting conventions. Simulated outputs carry `"simulated": true` and are excluded from benchmark results.
 
 ---
 
@@ -31,8 +31,8 @@ Every metric below is traced to committed JSON artifacts under `reports/` (see a
 | **Multi-Hop Conflicts** | Official `MemoryAgentBench` MH (`6k+32k`, 200q, `Qwen2.5-0.5B`) | Pure RAG `2.00%` | **`50.50%`** (`+48.50 pp`, Active-Graph) | [`conflict_mh_200q_qwen05b.json`](reports/mab/conflict_mh_200q_qwen05b.json) |
 | **Multi-Hop Conflicts** | Official `MemoryAgentBench` MH (`6k+32k`, 200q, `Qwen2.5-1.5B`) | Pure RAG `3.50%` | **`50.00%`** (`+46.50 pp`, Active-Graph) | [`conflict_mh_200q_qwen15b.json`](reports/mab/conflict_mh_200q_qwen15b.json) |
 | **Layer-Targeted LoRA (A9)** | 12 facts / 36 held-out q, `Qwen2.5-1.5B` (3 seeds, 500-item reg) | Attn `76.85%` (`1.07%` drop) | **Upper MLP `L14–27`: `84.26%`** (`0.60%` drop, `16.5` tok) | [`a9_mlp_vs_attn_lora_qwen15b.json`](reports/ablation/a9_mlp_vs_attn_lora_qwen15b.json) |
-| **2-Hop CLS vs Equal-Compute (A10)** | 12 synthetic aliases + 120 updates / 36q (`1.5B`, `bge-m3`, 3 seeds) | 1-Pass RAG `8.33%`; 2-Pass RAG `30.56%`; 1-Hop SM `47.22%`; 2-Hop Graph `80.56%`; **2-Pass SM `97.22%`** | **Prod CLS `100.00%`** (`0` alias DB rows, `-22%` tokens vs 2-Pass SM) | [`a10_equal_compute_control.json`](reports/ablation/a10_equal_compute_control.json), [`a10_parametric_bridge_2hop.json`](reports/ablation/a10_parametric_bridge_2hop.json) |
-| **100-Alias Capacity Limit (A11)** | 100 aliases + 200 updates / 100 unseen-style q (`1.5B`, `bge-m3`) | 2-Hop Graph `92.0%` (`439 ms` e2e); 2-Pass SM `100.0%` | CLS bridge drops to **`23.0%`** (`86.0%` overall, `0.80%` drop) | [`a11_scaling_100_aliases.json`](reports/ablation/a11_scaling_100_aliases.json) |
+| **2-Hop CLS vs Equal-Compute (A10)** | 12 synthetic aliases + 120 updates / 36q (`1.5B`, `bge-m3`, 3 seeds) | 1-Pass RAG `8.33%`; 2-Pass RAG `30.56%`; 1-Hop SM `47.22%`; 2-Hop Graph `80.56%`; **2-Pass SM `97.22%`** | **Online CLS `100.00%`** (`0` alias DB rows, `-22%` tokens vs 2-Pass SM) | [`a10_equal_compute_control.json`](reports/ablation/a10_equal_compute_control.json), [`a10_parametric_bridge_2hop.json`](reports/ablation/a10_parametric_bridge_2hop.json) |
+| **100-Alias Scaling (A11)** | 100 aliases + 200 updates / 100 unseen-style q (`1.5B`, `bge-m3`) | 2-Hop Graph `92.0%` (`439 ms` e2e); 2-Pass SM `100.0%` | CLS bridge drops to **`23.0%`** (`86.0%` overall, `0.80%` drop) | [`a11_scaling_100_aliases.json`](reports/ablation/a11_scaling_100_aliases.json) |
 | **Anti-Forgetting (A7 / A2)** | Full 500-item GSM8K CoT + MMLU (`0.5B`, `41.40%` base, 3 seeds) | Ext CoT replay `8.53%` drop; `0:1` `4.33%`; `0:1_kl_l2` `3.00%` | Self-distill + KL + L2-SP: **`0.40%`** (1-cyc), **`0.67%`** (`1:3`, 5-cyc) | [`a7_self_distill_kl.json`](reports/ablation/a7_self_distill_kl.json), [`a2_replay_ratio.json`](reports/ablation/a2_replay_ratio.json) |
 | **0.5B Attribution & Merge (A1 / A8)** | 105 facts & warm-GPU `merge_and_unload()` (`0.5B`, 3 seeds) | Unmerged PEFT `102.76 ms`; LoRA-only `25.40%` | Merged **`57.88 ms`** (`-44.88 ms`); Selective Ret+LoRA `88.89%` (Ret-only `94.29%`) | [`a1_memory_source.json`](reports/ablation/a1_memory_source.json), [`a8_merged_lora_and_budget.json`](reports/ablation/a8_merged_lora_and_budget.json) |
 | **Natural Dialogue & Free-Text (A12)** | Held-out `v2_test` (105q) & `natural_dialogue_v1` (60q, `1.5B`, `bge-m3`) | Raw RAG **`60.95%`** (`v2_test`) / **`81.67%`** (dialogue) | `1.5B` JSON extractor `40.00%` / **`56.67%`** (write-time loss) | [`a12_natural_dialogue_15b.json`](reports/ablation/a12_natural_dialogue_15b.json) |
@@ -40,16 +40,16 @@ Every metric below is traced to committed JSON artifacts under `reports/` (see a
 
 ---
 
-## Practical Takeaways & Honest Limits
+## Interpretation and limitations
 
-- **Retrieval-first for production, LoRA as a bounded hot-tier**: On single-hop facts (`A1`, `A9`), large alias tables (`A11`: `N=100` where LoRA bridge recall falls to `23.0%`), and entities requiring instant deletion, the retrieval conflict state machine (`2-Hop Active-Graph` `92.0%` in 1 LLM call, `2-Pass SM` `97.22%–100.0%` in 2 LLM calls) is strictly safer and scales without weight saturation. Merged `L14–27` MLP-LoRA (`A9`, `A10`) only shines on small, stable hot-entity sets (`N <= ~12`) where eliminating Hop-1 DB lookups saves prompt tokens (`-22%`).
+- **Retrieval and adapter capacity** — The system retrieves mutable facts from the active graph. With 100 aliases in A11, two-hop retrieval answered 92.0% of queries in one model call and the two-pass state machine answered 100.0%. The LoRA bridge resolved 23.0% of aliases. In A10, using the bridge for 12 stable aliases reduced prompt tokens by 22% relative to the two-pass state machine.
 - **Natural dialogue (A12)** — Raw retrieval with `BAAI/bge-m3` ties frozen regex at `81.67%` on 60 dialogue questions and leads it on held-out free text (`60.95%` vs `58.10%`). The 1.5B JSON extractor scores `56.67%` and `40.00%` respectively. Keep raw turns available for free-form chat.
 - **Anti-forgetting & statistical power limits (`A2`, `A6`, `A7`)**: On `n=500` regression items, paired CoT bootstrap half-width is `~1.9–2.0 pp`, so a strict `1.50%` upper-bound gate sits inside the sampling noise floor (`1/3` seeds promoted in `A6` and `A10`; `3/3` vs `0/6` controls at a power-matched `3.00%` cut; `n >= 1500` needed for >80% power at `1.5%`). Tight KL/L2 regularization also trades off 5-cycle 0.5B internalization (`1.85%–5.56%`).
 - **Single-node scope & template-overlap isolation**: Storage uses single-node SQLite + local Qdrant (not a multi-replica cluster). Leakage controls enforce template bucket separation and exact/normalized dataset overlap checks (`tests/test_no_leakage.py`), which do not rule out latent pretraining overlap. Cross-session laptop GPU TTFT values are not directly comparable; use same-session numbers only.
 
 ---
 
-## 5-Minute Quickstart & Live API Demo
+## Local setup and API usage
 
 ### 1. Local Setup & CI Verification (No GPU Required)
 
@@ -58,11 +58,11 @@ cp .env.example .env
 uv venv .venv
 uv pip install --python .venv/Scripts/python.exe -e ".[dev,service]" -c constraints.txt
 
-# Runs: ruff + mypy src + pytest (191 passed, 1 skipped on CPU) + mock E2E + report-consistency
+# Runs lint, type checks, tests, simulated integration checks and report verification.
 python tasks.py ci
 ```
 
-### 2. Run the FastAPI Service & Exercise Online Bridge + Async Sleep
+### 2. Run the API and submit asynchronous Sleep tasks
 
 ```bash
 python -m alembic upgrade head
@@ -150,9 +150,9 @@ python -m scripts.run_p0_p1_evals --config configs/local-qwen15b.yaml --seeds 42
 
 ## Documentation
 
-- [`docs/RESULTS.md`](docs/RESULTS.md) — **Auto-generated** tables for all committed JSONs (`MAB 1,000q`, `A1–A12`, `100k` SQLite benchmark).
+- [`docs/RESULTS.md`](docs/RESULTS.md) — Generated tables for MemoryAgentBench, A1–A12, storage and inference benchmarks.
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — System architecture, state machine, concurrency control, and control plane.
 - [`docs/EVALUATION.md`](docs/EVALUATION.md) — Datasets, SHA-256 hashes, statistical power analysis, and threats to validity.
 - [`docs/PRODUCTION_READINESS.md`](docs/PRODUCTION_READINESS.md) — Done / Partial / Planned checklist with runnable verification commands.
-- [`docs/RESUME_CLAIMS.md`](docs/RESUME_CLAIMS.md) — Claim-to-JSON evidence map with wording guardrails.
-- [`docs/PROGRESS.md`](docs/PROGRESS.md) — Chronological engineering log (Phases 0–9).
+- [`docs/EVIDENCE_MAP.md`](docs/EVIDENCE_MAP.md) — Metric definitions, experiment artifacts and verification commands.
+- [`docs/PROGRESS.md`](docs/PROGRESS.md) — Engineering history and changes to evaluation protocols.
