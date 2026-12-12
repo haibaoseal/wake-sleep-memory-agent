@@ -35,6 +35,8 @@ import torch
 
 from scripts.run_baselines import LocalHFGenerator, LongContextBaselineAgent
 from src.config import AppConfig, load_config
+from src.eval_gate.dialogue_scoring import match_dialogue_answer as _match_any_answer  # noqa: F401
+from src.eval_gate.dialogue_scoring import score_dialogues
 from src.eval_gate.mab_adapter import MABAdapter
 from src.eval_gate.regression_eval import RegressionEvaluator
 from src.eval_gate.stats import paired_bootstrap_ci
@@ -753,11 +755,6 @@ def run_a11_scaling_100(
 # Eval 3: A12 — Natural Bilingual Dialogue Memory on Qwen2.5-1.5B
 # ---------------------------------------------------------------------------
 
-def _match_any_answer(pred: str, answers: list[str]) -> bool:
-    p_low = pred.strip().lower()
-    return any(ans.strip().lower() in p_low for ans in answers)
-
-
 def run_a12_natural_dialogue(
     cfg: AppConfig,
     gen: LocalHFGenerator,
@@ -815,8 +812,9 @@ def run_a12_natural_dialogue(
         v2_summary[mode] = _eval_v2_mode(mode)
         print(f"[A12-v2_test] {mode:30s}: {v2_summary[mode]}", flush=True)
 
-    def _eval_dlg_mode(mode: str) -> dict[str, float]:
-        by_lang: dict[str, list[int]] = {"en": [], "zh": [], "bilingual": []}
+    predictions: list[dict[str, str]] = []
+
+    def _eval_dlg_mode(mode: str) -> None:
         for row in dlg_rows:
             db = _make_bge_db(cfg, bge_m3, bge_dim)
             try:
@@ -838,22 +836,16 @@ def run_a12_natural_dialogue(
                         f"[Memory]\n{ctx}\n\nQuestion: {qobj['question']}\nAnswer:"
                     )
                     pred, _, _ = gen.backend.generate(prompt, max_new_tokens=32)
-                    ok = int(_match_any_answer(pred, qobj["answers"]))
-                    by_lang[str(row["lang"])].append(ok)
+                    predictions.append({
+                        "mode": mode, "id": row["id"], "question": qobj["question"], "prediction": pred,
+                    })
             finally:
                 db.close()
-        all_hits = [x for vals in by_lang.values() for x in vals]
-        return {
-            "overall_pct": round(100.0 * sum(all_hits) / len(all_hits), 2),
-            "en_pct": round(100.0 * sum(by_lang["en"]) / len(by_lang["en"]), 2),
-            "zh_pct": round(100.0 * sum(by_lang["zh"]) / len(by_lang["zh"]), 2),
-            "bilingual_pct": round(100.0 * sum(by_lang["bilingual"]) / len(by_lang["bilingual"]), 2),
-        }
 
-    dlg_summary = {}
     for mode in ("no_extraction_raw_rag", "frozen_regex_state_machine", "llm_15b_structured_extractor"):
-        dlg_summary[mode] = _eval_dlg_mode(mode)
-        print(f"[A12-NaturalDialogue] {mode:30s}: {dlg_summary[mode]}", flush=True)
+        _eval_dlg_mode(mode)
+    dlg_summary = score_dialogues(dlg_rows, predictions)
+    print(f"[A12-NaturalDialogue] {dlg_summary}", flush=True)
 
     report = {
         "experiment": "A12_natural_dialogue_15b",
@@ -870,7 +862,9 @@ def run_a12_natural_dialogue(
         "natural_dialogue_sha256": dlg_sha,
         "natural_dialogue_scenarios": len(dlg_rows),
         "natural_dialogue_queries": sum(len(r["queries"]) for r in dlg_rows),
+        "natural_dialogue_scoring": "polarity_quantity_v2",
         "natural_dialogue_results": dlg_summary,
+        "natural_dialogue_predictions": predictions,
     }
     out_path = out_dir / "a12_natural_dialogue_15b.json"
     out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

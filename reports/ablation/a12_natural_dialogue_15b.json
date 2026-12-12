@@ -34,22 +34,1106 @@
   "natural_dialogue_queries": 60,
   "natural_dialogue_results": {
     "no_extraction_raw_rag": {
-      "overall_pct": 83.33,
-      "en_pct": 95.0,
+      "overall_pct": 81.67,
+      "en_pct": 90.0,
       "zh_pct": 85.0,
       "bilingual_pct": 70.0
     },
     "frozen_regex_state_machine": {
-      "overall_pct": 83.33,
-      "en_pct": 95.0,
+      "overall_pct": 81.67,
+      "en_pct": 90.0,
       "zh_pct": 85.0,
       "bilingual_pct": 70.0
     },
     "llm_15b_structured_extractor": {
-      "overall_pct": 53.33,
+      "overall_pct": 56.67,
       "en_pct": 50.0,
-      "zh_pct": 60.0,
-      "bilingual_pct": 50.0
+      "zh_pct": 65.0,
+      "bilingual_pct": 55.0
     }
-  }
+  },
+  "natural_dialogue_inference_commit": "7860110",
+  "natural_dialogue_scoring": "polarity_quantity_v2",
+  "natural_dialogue_predictions": [
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_zh_01",
+      "question": "项目现在定在周几验收？",
+      "prediction": "项目现在定在周四验收。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_zh_01",
+      "question": "之前的测试环境 staging-01 现在还在用吗？",
+      "prediction": "之前的测试环境 staging-01 不再使用。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_zh_02",
+      "question": "订单服务现在决定用什么数据库？",
+      "prediction": "订单服务目前使用MySQL 8.0作为数据库。但是，根据最近的架构评审结果，该系统将迁移至PostgreSQL 16，并"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_zh_02",
+      "question": "订单服务现在的负责人是谁？",
+      "prediction": "订单服务的当前负责人是陈浩。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_zh_03",
+      "question": "营销活动现在的预算是多少？",
+      "prediction": "营销活动现在的预算为35万元。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_zh_03",
+      "question": "营销活动的投放渠道是什么？",
+      "prediction": "营销活动的投放渠道是小红书。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_zh_04",
+      "question": "网关现在的端口是多少？",
+      "prediction": "网关现在的端口是 9090。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_zh_04",
+      "question": "旧版审计日志目前还在启用吗？",
+      "prediction": "新版审计日志已经下线，所以旧版审计日志目前不需要再启用。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_zh_05",
+      "question": "需求评审会改到了周五几点？",
+      "prediction": "需求评审会改到了周五下午 5 点。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_zh_05",
+      "question": "需求评审会现在在哪个会议室？",
+      "prediction": "需求评审会现在在B501会议室。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_zh_06",
+      "question": "推荐系统线上现在跑哪个模型版本？",
+      "prediction": "推荐系统线上现在跑的是模型 v1。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_zh_06",
+      "question": "推荐系统现在的缓存是什么？",
+      "prediction": "推荐系统的缓存现在是 Redis。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_zh_07",
+      "question": "风控接口现在的超时时间是几秒？",
+      "prediction": "风控接口现在的超时时间是5秒。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_zh_07",
+      "question": "风控接口现在还会重试吗？",
+      "prediction": "风控接口在高峰期间会延长超时时间到5秒，并且不再进行重试。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_zh_08",
+      "question": "华星科技现在是什么套餐？",
+      "prediction": "华星科技现在是企业版套餐。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_zh_08",
+      "question": "华星科技现在的结算周期是什么？",
+      "prediction": "华星科技现在的企业版套餐的结算周期是按年。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_zh_09",
+      "question": "现在每月几号发版？",
+      "prediction": "现在每月 10 号发版。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_zh_09",
+      "question": "发版时现在还发全员邮件吗？",
+      "prediction": "不，现在不再发全员邮件。改为群机器人通知，并且发版提前2天执行，之后不再需要发全员邮件。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_zh_10",
+      "question": "搜索集群现在部署在哪个机房？",
+      "prediction": "搜索集群现在部署在上海机房。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_zh_10",
+      "question": "搜索集群现在的副本数是多少？",
+      "prediction": "搜索集群现在的副本数是5。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_en_01",
+      "question": "Which day is the release review now scheduled for?",
+      "prediction": "The release review is now scheduled for Friday."
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_en_01",
+      "question": "Is Staging-A still active for testing?",
+      "prediction": "No, Staging-A is no longer used for testing as it has been retired."
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_en_02",
+      "question": "Which message broker does Billing Service use now?",
+      "prediction": "Billing Service uses NATS as its message broker now."
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_en_02",
+      "question": "Who owns Billing Service now?",
+      "prediction": "David Park now owns the Billing Service."
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_en_03",
+      "question": "What is the current API rate limit per minute?",
+      "prediction": "The current API rate limit per minute is 200 requests, with a burst cap of 30."
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_en_03",
+      "question": "What is the current burst cap?",
+      "prediction": "The current burst cap is increased by 10 from the original value."
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_en_04",
+      "question": "Where is Telemetry hosted now?",
+      "prediction": "Telemetry is now hosted in eu-central-1."
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_en_04",
+      "question": "Does Telemetry still export to Graphite?",
+      "prediction": "Telemetry no longer exports to Graphite; it is now hosted entirely in us-west-2 with telemetry exported to Prometheus."
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_en_05",
+      "question": "What time does the security audit start now?",
+      "prediction": "The security audit now starts at 12 PM in Room Maple."
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_en_05",
+      "question": "Which room is the security audit in now?",
+      "prediction": "The security audit is now in Room Maple."
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_en_06",
+      "question": "Which embedding model does the service use now?",
+      "prediction": "The embedding service currently uses BGE-M3 on GPU node 4."
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_en_06",
+      "question": "Which GPU node hosts the embedding service?",
+      "prediction": "The embedding service is hosted on GPU node 4."
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_en_07",
+      "question": "What is the current Cache TTL?",
+      "prediction": "The current Cache TTL is 30 seconds."
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_en_07",
+      "question": "Is cache pre-warming still enabled?",
+      "prediction": "Cache pre-warming is no longer enabled."
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_en_08",
+      "question": "What token algorithm does Auth Gateway use now?",
+      "prediction": "Auth Gateway now uses EdDSA tokens."
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_en_08",
+      "question": "What is the new token expiry duration?",
+      "prediction": "The new token expiry duration for the Auth Gateway has been shortened by 5 days compared to the previous HS256 tokens with a 7-day expiry."
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_en_09",
+      "question": "What scheduler does the nightly ETL use now?",
+      "prediction": "The nightly ETL no longer uses Airflow; instead, it utilizes Temporal for scheduling tasks."
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_en_09",
+      "question": "Does the nightly ETL still write CSV backups?",
+      "prediction": "No, the nightly ETL no longer writes CSV backups after migrating the scheduler to Temporal."
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_en_10",
+      "question": "Which day does on-call rotation hand off now?",
+      "prediction": "On-call rotation hands off on Wednesday."
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_en_10",
+      "question": "What is the primary pager tool now?",
+      "prediction": "The primary pager tool now is PagerDuty."
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_mix_01",
+      "question": "Alpha 的 demo 现在定在周几？",
+      "prediction": "Alpha 的 demo 现在定在周五。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_mix_01",
+      "question": "Alpha 现在部署在哪个 region？",
+      "prediction": "Alpha 现在部署在 ap-northeast-1。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_mix_02",
+      "question": "Payment API 重构后用什么语言？",
+      "prediction": "Payment API 重构后改用了 Rust 语言。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_mix_02",
+      "question": "Payment API 现在用什么做限流？",
+      "prediction": "Payment API 使用 Nginx 做限流。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_mix_03",
+      "question": "Vector Index 现在的 top_k 是多少？",
+      "prediction": "Vector Index 现在的 top_k 是 8。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_mix_03",
+      "question": "Vector Index 现在的 batch size 是多少？",
+      "prediction": "Vector Index 的 batch size 现在是 32。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_mix_04",
+      "question": "Model Registry 现在存放在哪里？",
+      "prediction": "Model Registry 现在存放在本地 S3-MinIO。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_mix_04",
+      "question": "Model Registry 的 webhook 推送现在还开着吗？",
+      "prediction": "Model Registry 的 webhook 推送已经被关闭，不再使用。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_mix_05",
+      "question": "Qwen-1.5B 的评测脚本改到周几跑？",
+      "prediction": "Qwen-1.5B 的评测脚本改到了 A100 上，现在预计会在周三跑。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_mix_05",
+      "question": "评测脚本现在在什么卡上跑？",
+      "prediction": "评测脚本现在在A100上跑。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_mix_06",
+      "question": "旧版 Zipkin 现在还在用吗？",
+      "prediction": "新版 Zipkin已经被彻底废弃，现在只保留 Jaeger 并新加了 Tempo。旧版 Zipkin 不再使用。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_mix_06",
+      "question": "Trace Collector 新加了哪个后端？",
+      "prediction": "Trace Collector 新加入了 Tempo 后端。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_mix_07",
+      "question": "Alert Bot 现在的静默窗口是几分钟？",
+      "prediction": "Alert Bot 现在的静默窗口是 30 分钟。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_mix_07",
+      "question": "Alert Bot 现在用什么通知渠道？",
+      "prediction": "Alert Bot 现在使用飞书作为通知渠道。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_mix_08",
+      "question": "Feature Store 现在底层用什么数据库？",
+      "prediction": "Feature Store 现在底层使用的是 ScyllaDB。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_mix_08",
+      "question": "Feature Store 现在的压缩算法是什么？",
+      "prediction": "Feature Store 的当前压缩算法是 Zstandard。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_mix_09",
+      "question": "Canary 环境现在占多少流量？",
+      "prediction": "Canary 环境目前占 10% 流量。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_mix_09",
+      "question": "Canary 环境的自动回滚现在开启着吗？",
+      "prediction": "Canary 环境的自动回滚目前是开启着的。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_mix_10",
+      "question": "数据冷备作业现在几点跑？",
+      "prediction": "数据冷备作业现在在每周五晚上 3 点跑。"
+    },
+    {
+      "mode": "no_extraction_raw_rag",
+      "id": "dlg_mix_10",
+      "question": "数据冷备作业现在写到哪个桶？",
+      "prediction": "数据冷备作业现在写到backup-west桶。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_zh_01",
+      "question": "项目现在定在周几验收？",
+      "prediction": "项目现在定在周四验收。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_zh_01",
+      "question": "之前的测试环境 staging-01 现在还在用吗？",
+      "prediction": "之前的测试环境 staging-01 不再使用。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_zh_02",
+      "question": "订单服务现在决定用什么数据库？",
+      "prediction": "订单服务目前使用MySQL 8.0作为数据库。但是，根据最近的架构评审结果，该系统将迁移至PostgreSQL 16，并"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_zh_02",
+      "question": "订单服务现在的负责人是谁？",
+      "prediction": "订单服务的当前负责人是陈浩。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_zh_03",
+      "question": "营销活动现在的预算是多少？",
+      "prediction": "营销活动现在的预算为35万元。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_zh_03",
+      "question": "营销活动的投放渠道是什么？",
+      "prediction": "营销活动的投放渠道是小红书。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_zh_04",
+      "question": "网关现在的端口是多少？",
+      "prediction": "网关现在的端口是 9090。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_zh_04",
+      "question": "旧版审计日志目前还在启用吗？",
+      "prediction": "新版审计日志已经下线，所以旧版审计日志目前不需要再启用。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_zh_05",
+      "question": "需求评审会改到了周五几点？",
+      "prediction": "需求评审会改到了周五下午 5 点。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_zh_05",
+      "question": "需求评审会现在在哪个会议室？",
+      "prediction": "需求评审会现在在B501会议室。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_zh_06",
+      "question": "推荐系统线上现在跑哪个模型版本？",
+      "prediction": "推荐系统线上现在跑的是模型 v1。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_zh_06",
+      "question": "推荐系统现在的缓存是什么？",
+      "prediction": "推荐系统的缓存现在是 Redis。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_zh_07",
+      "question": "风控接口现在的超时时间是几秒？",
+      "prediction": "风控接口现在的超时时间是5秒。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_zh_07",
+      "question": "风控接口现在还会重试吗？",
+      "prediction": "风控接口在高峰期间会延长超时时间到5秒，并且不再进行重试。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_zh_08",
+      "question": "华星科技现在是什么套餐？",
+      "prediction": "华星科技现在是企业版套餐。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_zh_08",
+      "question": "华星科技现在的结算周期是什么？",
+      "prediction": "华星科技现在的企业版套餐的结算周期是按年。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_zh_09",
+      "question": "现在每月几号发版？",
+      "prediction": "现在每月 10 号发版。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_zh_09",
+      "question": "发版时现在还发全员邮件吗？",
+      "prediction": "不，现在不再发全员邮件。改为群机器人通知，并且发版提前2天执行，之后不再需要发全员邮件。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_zh_10",
+      "question": "搜索集群现在部署在哪个机房？",
+      "prediction": "搜索集群现在部署在上海机房。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_zh_10",
+      "question": "搜索集群现在的副本数是多少？",
+      "prediction": "搜索集群现在的副本数是5。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_en_01",
+      "question": "Which day is the release review now scheduled for?",
+      "prediction": "The release review is now scheduled for Friday."
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_en_01",
+      "question": "Is Staging-A still active for testing?",
+      "prediction": "No, Staging-A is no longer used for testing as it has been retired."
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_en_02",
+      "question": "Which message broker does Billing Service use now?",
+      "prediction": "Billing Service uses NATS as its message broker now."
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_en_02",
+      "question": "Who owns Billing Service now?",
+      "prediction": "David Park now owns the Billing Service."
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_en_03",
+      "question": "What is the current API rate limit per minute?",
+      "prediction": "The current API rate limit per minute is 200 requests, with a burst cap of 30."
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_en_03",
+      "question": "What is the current burst cap?",
+      "prediction": "The current burst cap is increased by 10 from the original value."
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_en_04",
+      "question": "Where is Telemetry hosted now?",
+      "prediction": "Telemetry is now hosted in eu-central-1."
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_en_04",
+      "question": "Does Telemetry still export to Graphite?",
+      "prediction": "Telemetry no longer exports to Graphite; it is now hosted entirely in us-west-2 with telemetry exported to Prometheus."
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_en_05",
+      "question": "What time does the security audit start now?",
+      "prediction": "The security audit now starts at 12 PM in Room Maple."
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_en_05",
+      "question": "Which room is the security audit in now?",
+      "prediction": "The security audit is now in Room Maple."
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_en_06",
+      "question": "Which embedding model does the service use now?",
+      "prediction": "The embedding model used in the service is BGE-M3."
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_en_06",
+      "question": "Which GPU node hosts the embedding service?",
+      "prediction": "The embedding service is hosted on GPU node 4."
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_en_07",
+      "question": "What is the current Cache TTL?",
+      "prediction": "The current Cache TTL is 30 seconds."
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_en_07",
+      "question": "Is cache pre-warming still enabled?",
+      "prediction": "Cache pre-warming is no longer enabled."
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_en_08",
+      "question": "What token algorithm does Auth Gateway use now?",
+      "prediction": "Auth Gateway now uses EdDSA tokens."
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_en_08",
+      "question": "What is the new token expiry duration?",
+      "prediction": "The new token expiry duration for the Auth Gateway has been shortened by 5 days compared to the previous HS256 tokens with a 7-day expiry."
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_en_09",
+      "question": "What scheduler does the nightly ETL use now?",
+      "prediction": "The nightly ETL no longer uses Airflow; instead, it utilizes Temporal for scheduling tasks."
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_en_09",
+      "question": "Does the nightly ETL still write CSV backups?",
+      "prediction": "No, the nightly ETL no longer writes CSV backups after migrating the scheduler to Temporal."
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_en_10",
+      "question": "Which day does on-call rotation hand off now?",
+      "prediction": "On-call rotation hands off on Wednesday."
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_en_10",
+      "question": "What is the primary pager tool now?",
+      "prediction": "The primary pager tool now is PagerDuty."
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_mix_01",
+      "question": "Alpha 的 demo 现在定在周几？",
+      "prediction": "Alpha 的 demo 现在定在周五。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_mix_01",
+      "question": "Alpha 现在部署在哪个 region？",
+      "prediction": "Alpha 现在部署在 ap-northeast-1。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_mix_02",
+      "question": "Payment API 重构后用什么语言？",
+      "prediction": "Payment API 重构后改用了 Rust 语言。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_mix_02",
+      "question": "Payment API 现在用什么做限流？",
+      "prediction": "Payment API 使用 Nginx 做限流。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_mix_03",
+      "question": "Vector Index 现在的 top_k 是多少？",
+      "prediction": "Vector Index 现在的 top_k 是 8。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_mix_03",
+      "question": "Vector Index 现在的 batch size 是多少？",
+      "prediction": "Vector Index 的 batch size 现在是 32。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_mix_04",
+      "question": "Model Registry 现在存放在哪里？",
+      "prediction": "Model Registry 现在存放在本地 S3-MinIO。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_mix_04",
+      "question": "Model Registry 的 webhook 推送现在还开着吗？",
+      "prediction": "Model Registry 的 webhook 推送已经被关闭，不再使用。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_mix_05",
+      "question": "Qwen-1.5B 的评测脚本改到周几跑？",
+      "prediction": "Qwen-1.5B 的评测脚本改到了 A100 上，现在预计会在周三跑。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_mix_05",
+      "question": "评测脚本现在在什么卡上跑？",
+      "prediction": "评测脚本现在在A100上跑。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_mix_06",
+      "question": "旧版 Zipkin 现在还在用吗？",
+      "prediction": "新版 Zipkin已经被彻底废弃，现在只保留 Jaeger 并新加了 Tempo。旧版 Zipkin 不再使用。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_mix_06",
+      "question": "Trace Collector 新加了哪个后端？",
+      "prediction": "Trace Collector 新加入了 Tempo 后端。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_mix_07",
+      "question": "Alert Bot 现在的静默窗口是几分钟？",
+      "prediction": "Alert Bot 现在的静默窗口是 30 分钟。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_mix_07",
+      "question": "Alert Bot 现在用什么通知渠道？",
+      "prediction": "Alert Bot 现在使用飞书作为通知渠道。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_mix_08",
+      "question": "Feature Store 现在底层用什么数据库？",
+      "prediction": "Feature Store 现在底层使用的是 ScyllaDB。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_mix_08",
+      "question": "Feature Store 现在的压缩算法是什么？",
+      "prediction": "Feature Store 的当前压缩算法是 Zstandard。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_mix_09",
+      "question": "Canary 环境现在占多少流量？",
+      "prediction": "Canary 环境目前占 10% 流量。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_mix_09",
+      "question": "Canary 环境的自动回滚现在开启着吗？",
+      "prediction": "Canary 环境的自动回滚目前是开启着的。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_mix_10",
+      "question": "数据冷备作业现在几点跑？",
+      "prediction": "数据冷备作业现在在每周五晚上 3 点跑。"
+    },
+    {
+      "mode": "frozen_regex_state_machine",
+      "id": "dlg_mix_10",
+      "question": "数据冷备作业现在写到哪个桶？",
+      "prediction": "数据冷备作业现在写到backup-west桶。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_zh_01",
+      "question": "项目现在定在周几验收？",
+      "prediction": "项目现在定在本周五验收。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_zh_01",
+      "question": "之前的测试环境 staging-01 现在还在用吗？",
+      "prediction": "之前的测试环境 staging-01 已经不再使用。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_zh_02",
+      "question": "订单服务现在决定用什么数据库？",
+      "prediction": "订单服务现在决定使用PostgreSQL 16作为数据库。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_zh_02",
+      "question": "订单服务现在的负责人是谁？",
+      "prediction": "订单服务现在的负责人是陈浩。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_zh_03",
+      "question": "营销活动现在的预算是多少？",
+      "prediction": "营销活动的当前预算为原来的14.95万元。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_zh_03",
+      "question": "营销活动的投放渠道是什么？",
+      "prediction": "根据最新的信息，预算已经砍掉了一部分。但是，关于具体营销活动的投放渠道没有提供详细的信息。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_zh_04",
+      "question": "网关现在的端口是多少？",
+      "prediction": "网关的当前端口是9090。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_zh_04",
+      "question": "旧版审计日志目前还在启用吗？",
+      "prediction": "新版审计日志已被停止使用，端口已调整至9090。因此，旧版审计日志目前不再启用。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_zh_05",
+      "question": "需求评审会改到了周五几点？",
+      "prediction": "需求评审会改到周五下午5点。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_zh_05",
+      "question": "需求评审会现在在哪个会议室？",
+      "prediction": "需求评审会现在在会议室B501。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_zh_06",
+      "question": "推荐系统线上现在跑哪个模型版本？",
+      "prediction": "推荐系统的在线运行模型已经停止使用，目前没有提供具体的最新版本信息。建议查阅最新的系统文档或联系技术支持以获取准确的当前运行模型"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_zh_06",
+      "question": "推荐系统现在的缓存是什么？",
+      "prediction": "推荐系统的缓存功能已经被移除，目前没有现成的缓存机制。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_zh_07",
+      "question": "风控接口现在的超时时间是几秒？",
+      "prediction": "风控接口的当前超时时间为2秒。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_zh_07",
+      "question": "风控接口现在还会重试吗？",
+      "prediction": "风控接口目前不会进行重试。高峰期间，如果超时时间增加到2秒，并且在尝试重试后仍然失败，系统将不再"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_zh_08",
+      "question": "华星科技现在是什么套餐？",
+      "prediction": "华星科技现在是企业版套餐，并且结算周期改为按年。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_zh_08",
+      "question": "华星科技现在的结算周期是什么？",
+      "prediction": "华星科技的结算周期已改为按年。同时，企业版套餐也已经更新。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_zh_09",
+      "question": "现在每月几号发版？",
+      "prediction": "现在每月 8 号发版。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_zh_09",
+      "question": "发版时现在还发全员邮件吗？",
+      "prediction": "不，目前的发版日期已经调整为每月8号，不再发送全员邮件。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_zh_10",
+      "question": "搜索集群现在部署在哪个机房？",
+      "prediction": "搜索集群现在部署在上海机房。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_zh_10",
+      "question": "搜索集群现在的副本数是多少？",
+      "prediction": "现在，搜索集群有4个副本。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_en_01",
+      "question": "Which day is the release review now scheduled for?",
+      "prediction": "The release review is now scheduled for Monday."
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_en_01",
+      "question": "Is Staging-A still active for testing?",
+      "prediction": "No, Staging-A is no longer in use and should not be considered for testing purposes."
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_en_02",
+      "question": "Which message broker does Billing Service use now?",
+      "prediction": "The current message broker used for the Billing Service is RabbitMQ, which was previously owned by Sarah Kim but has since been replaced or updated."
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_en_02",
+      "question": "Who owns Billing Service now?",
+      "prediction": "Sarah Kim no longer owns the Billing Service; it has been reassigned to someone else."
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_en_03",
+      "question": "What is the current API rate limit per minute?",
+      "prediction": "The current API rate limit per minute is 200 requests."
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_en_03",
+      "question": "What is the current burst cap?",
+      "prediction": "The current burst cap is 30 units."
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_en_04",
+      "question": "Where is Telemetry hosted now?",
+      "prediction": "Telemetry is currently hosted elsewhere than in legacy Graphite."
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_en_04",
+      "question": "Does Telemetry still export to Graphite?",
+      "prediction": "No, Telemetry does not export data to Graphite as it has been discontinued."
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_en_05",
+      "question": "What time does the security audit start now?",
+      "prediction": "The security audit starts at 12 PM in Room Maple."
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_en_05",
+      "question": "Which room is the security audit in now?",
+      "prediction": "The security audit is currently taking place in Room Maple."
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_en_06",
+      "question": "Which embedding model does the service use now?",
+      "prediction": "The embedding model used by the service is BGE-M3, which runs on GPU node 4."
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_en_06",
+      "question": "Which GPU node hosts the embedding service?",
+      "prediction": "GPU node 4 hosts the embedding service."
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_en_07",
+      "question": "What is the current Cache TTL?",
+      "prediction": "The current Cache TTL is not specified in the given information."
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_en_07",
+      "question": "Is cache pre-warming still enabled?",
+      "prediction": "Cache pre-warming is not enabled."
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_en_08",
+      "question": "What token algorithm does Auth Gateway use now?",
+      "prediction": "The Auth Gateway no longer uses any specific token algorithm; it is not mentioned in the provided information."
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_en_08",
+      "question": "What is the new token expiry duration?",
+      "prediction": "The new token expiry duration has been updated to 30 days."
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_en_09",
+      "question": "What scheduler does the nightly ETL use now?",
+      "prediction": "The nightly ETL process no longer uses Airflow and does not write CSV backups."
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_en_09",
+      "question": "Does the nightly ETL still write CSV backups?",
+      "prediction": "No, the nightly ETL process no longer writes CSV backups."
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_en_10",
+      "question": "Which day does on-call rotation hand off now?",
+      "prediction": "On-call rotation no longer occurs on Mondays."
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_en_10",
+      "question": "What is the primary pager tool now?",
+      "prediction": "Opsgenie is no longer the primary pager tool."
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_mix_01",
+      "question": "Alpha 的 demo 现在定在周几？",
+      "prediction": "Alpha 的 demo 目前没有固定的时间安排，因为 \"demo_schedule_alpha\" 和 \"deployment_location_alpha\" 已经被标记为已废弃。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_mix_01",
+      "question": "Alpha 现在部署在哪个 region？",
+      "prediction": "Alpha 目前不再支持，建议使用其他版本或功能。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_mix_02",
+      "question": "Payment API 重构后用什么语言？",
+      "prediction": "Payment API 重构后使用 Go 语言。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_mix_02",
+      "question": "Payment API 现在用什么做限流？",
+      "prediction": "Payment API 使用 Envoy 进行限流。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_mix_03",
+      "question": "Vector Index 现在的 top_k 是多少？",
+      "prediction": "Vector Index 的 top_k 目前是默认值的 5 倍。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_mix_03",
+      "question": "Vector Index 现在的 batch size 是多少？",
+      "prediction": "Vector Index 的当前 batch size 为原来的两倍。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_mix_04",
+      "question": "Model Registry 现在存放在哪里？",
+      "prediction": "Model Registry 现在存放在本地 S3-MinIO。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_mix_04",
+      "question": "Model Registry 的 webhook 推送现在还开着吗？",
+      "prediction": "Model Registry 的 webhook 推送已经被关闭，并且存储已迁移至 Cloudflare R2。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_mix_05",
+      "question": "Qwen-1.5B 的评测脚本改到周几跑？",
+      "prediction": "Qwen-1.5B的评测脚本改到了周一跑。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_mix_05",
+      "question": "评测脚本现在在什么卡上跑？",
+      "prediction": "评测脚本不再使用，新的运行环境是A100。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_mix_06",
+      "question": "旧版 Zipkin 现在还在用吗？",
+      "prediction": "新版 Zipkin 已经彻底废弃，现在只保留 Jaeger 并新加了 Tempo。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_mix_06",
+      "question": "Trace Collector 新加了哪个后端？",
+      "prediction": "Trace Collector 新加入了 Tempo 后端。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_mix_07",
+      "question": "Alert Bot 现在的静默窗口是几分钟？",
+      "prediction": "Alert Bot 的静默窗口现在是 20 分钟。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_mix_07",
+      "question": "Alert Bot 现在用什么通知渠道？",
+      "prediction": "Alert Bot 现在使用飞书进行通知。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_mix_08",
+      "question": "Feature Store 现在底层用什么数据库？",
+      "prediction": "Feature Store 现在底层使用的是 ScyllaDB。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_mix_08",
+      "question": "Feature Store 现在的压缩算法是什么？",
+      "prediction": "Feature Store底层使用的数据库是Cassandra，而不是之前提到的HBase。最新的信息显示，Feature Store现在使用的是Zstandard作为压缩算法。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_mix_09",
+      "question": "Canary 环境现在占多少流量？",
+      "prediction": "Canary 环境目前占总流量的 25%。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_mix_09",
+      "question": "Canary 环境的自动回滚现在开启着吗？",
+      "prediction": "根据最新的信息，Canary环境的自动回滚已经停止使用。流量比例调整为25%。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_mix_10",
+      "question": "数据冷备作业现在几点跑？",
+      "prediction": "数据冷备作业已经推迟到了后两天执行，并且新的备份目标桶被设置为backup-west。"
+    },
+    {
+      "mode": "llm_15b_structured_extractor",
+      "id": "dlg_mix_10",
+      "question": "数据冷备作业现在写到哪个桶？",
+      "prediction": "数据冷备作业现在写到backup-west桶。"
+    }
+  ]
 }

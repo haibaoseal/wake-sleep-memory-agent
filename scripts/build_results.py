@@ -399,6 +399,8 @@ def build_results_markdown() -> str:
             f"Datasets: `{a12['v2_test_dataset']}` (`n={a12['v2_test_items']}`) & `{a12['natural_dialogue_dataset']}` (`{a12['natural_dialogue_scenarios']}` scenarios / `{a12['natural_dialogue_queries']}` queries)"
         )
         lines.append("")
+        lines.append(f"Dialogue scoring uses `{a12['natural_dialogue_scoring']}`. The report includes all per-question predictions for offline replay.")
+        lines.append("")
         lines.append("| Benchmark | Mode | Overall (%) | English (%) | Chinese (%) | Bilingual (%) |")
         lines.append("|---|---|---:|---:|---:|---:|")
         for mode, stats in a12["v2_test_results"].items():
@@ -434,6 +436,30 @@ def build_results_markdown() -> str:
                 f"| {r['indexed_btree_2hop']['p50_ms']:.3f} | {r['indexed_btree_2hop']['p95_ms']:.3f} "
                 f"| {r['indexed_2hop_recall_pct']:.1f} |"
             )
+        lines.append("")
+
+    serving = _load(ROOT / "reports/perf/serving_concurrency.json")
+    if serving:
+        lines.append("## 16. Local HTTP inference under concurrency")
+        lines.append("")
+        lines.append(
+            "Each pair uses the same eight retrieval questions on one RTX 4080 Laptop GPU. "
+            "Longer answers use extended call signs. P95 includes the full HTTP round trip. "
+            "VRAM is the sampled whole-device maximum for the batched run."
+        )
+        lines.append("")
+        lines.append("| Model | Answer | Clients | Requests per run | Serial → batch req/s | Serial → batch P95 ms | Changed answers | VRAM MiB |")
+        lines.append("|---|---|---:|---:|---:|---:|---:|---:|")
+        for pair in serving["comparisons"]:
+            for serial, batch in zip(pair["serial"]["levels"], pair["batched"]["levels"], strict=True):
+                lines.append(
+                    f"| {pair['model']} | {pair['workload']} | {batch['concurrency']} | {batch['requests']} "
+                    f"| {serial['qps']:.2f} → {batch['qps']:.2f} "
+                    f"| {serial['http_ms']['p95']:.0f} → {batch['http_ms']['p95']:.0f} "
+                    f"| {batch['changed_answers']} | {batch['gpu_peak_mib']} |"
+                )
+        lines.append("")
+        lines.append("See [the run summary](../reports/perf/serving_concurrency.json) for token rates, queue times, batch sizes and the separate overload test.")
         lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"

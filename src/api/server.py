@@ -15,7 +15,9 @@ from typing import Any
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
+from src.api.inference import InferenceScheduler, QueryInference
 from src.config import AppConfig, load_config
 from src.eval_gate.mab_adapter import MABAdapter
 from src.eval_gate.promoter import PromotionDecision, ShadowPromoter
@@ -26,7 +28,7 @@ from src.sleep_worker.data_synthesizer import DataSynthesizer
 from src.sleep_worker.job_queue import SleepJobQueue
 from src.sleep_worker.lora_consolidator import LoRAConsolidator
 from src.sleep_worker.replay_mixer import ReplayMixer
-from src.wake_engine.agent import WakeSleepMemoryAgent
+from src.wake_engine.agent import HuggingFaceLoRABackend, WakeSleepMemoryAgent
 
 logger = logging.getLogger("wake_sleep.api")
 
@@ -93,11 +95,13 @@ class MetricsCollector:
 
     def render_prometheus(self, active_memories: int, consolidated_memories: int) -> str:
         gpu_vram_mb = 0.0
+        peak_vram_mb = 0.0
         try:
             import torch
 
             if torch.cuda.is_available():
                 gpu_vram_mb = round(torch.cuda.memory_allocated() / (1024 * 1024), 2)
+                peak_vram_mb = round(torch.cuda.max_memory_allocated() / (1024 * 1024), 2)
         except Exception:
             pass
 
@@ -130,6 +134,8 @@ class MetricsCollector:
                 "# HELP ws_gpu_vram_allocated_mb Allocated CUDA VRAM in MiB",
                 "# TYPE ws_gpu_vram_allocated_mb gauge",
                 f"ws_gpu_vram_allocated_mb {gpu_vram_mb}",
+                "# TYPE ws_gpu_peak_allocated_mib gauge",
+                f"ws_gpu_peak_allocated_mib {peak_vram_mb}",
                 "# HELP ws_ttft_ms First-token latency histogram in milliseconds",
                 "# TYPE ws_ttft_ms histogram",
             ]
@@ -176,6 +182,8 @@ class QueryRequest(BaseModel):
 
 
 class QueryResponse(BaseModel):
+    queue_ms: float = 0.0
+    batch_size: int = 1
     answer: str
     input_len: int
     output_len: int
@@ -256,6 +264,11 @@ class WakeSleepService:
         self._cancel_lock = Lock()
         self._sleep_threads: dict[str, Thread] = {}
         self._restore_published_state()
+        self.scheduler = (
+            InferenceScheduler(self.agent.backend, config.api)
+            if config.api.batch_size and isinstance(self.agent.backend, HuggingFaceLoRABackend)
+            else None
+        )
 
     @staticmethod
     def _norm_model_id(val: str) -> str:
@@ -543,11 +556,16 @@ class WakeSleepService:
         t0 = time.perf_counter()
         self.sync_serving_adapter_from_db()
         tmpl = self.adapter.get_prompt_template(req.sub_dataset, "query", "rag")
-        resp = self.agent.query(
-            req.question,
-            tmpl,
-            use_parametric_bridge=req.use_parametric_bridge,
-        )
+        inference = QueryInference(self.scheduler) if self.scheduler else None
+        try:
+            resp = self.agent.query(
+                req.question,
+                tmpl,
+                use_parametric_bridge=req.use_parametric_bridge,
+                inference=inference,
+            )
+        except MemoryError as exc:
+            raise HTTPException(503, "Inference memory unavailable", headers={"Retry-After": "1"}) from exc
         e2e_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         self.metrics.observe_query(
             resp.retrieved_count,
@@ -556,6 +574,8 @@ class WakeSleepService:
             bridge_used=resp.bridge_used,
         )
         return QueryResponse(
+            queue_ms=round(inference.queue_ms, 2) if inference else 0.0,
+            batch_size=inference.batch_size if inference else 1,
             answer=resp.output,
             input_len=resp.input_len,
             output_len=resp.output_len,
@@ -835,7 +855,7 @@ class WakeSleepService:
 # FastAPI App Factory (Versioned /v1 + Legacy Routes + Auth + Structured Logs)
 # ---------------------------------------------------------------------------
 
-def _verify_api_key(authorization: str | None = Header(default=None)) -> None:
+async def _verify_api_key(authorization: str | None = Header(default=None)) -> None:
     expected = os.environ.get("WS_API_KEY", "").strip()
     if not expected:
         return  # Local dev mode: auth disabled unless WS_API_KEY is configured
@@ -883,6 +903,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
         req_id = getattr(request.state, "request_id", "")
         return JSONResponse(
             status_code=exc.status_code,
+            headers=exc.headers,
             content={
                 "error": {
                     "code": exc.status_code,
@@ -925,6 +946,8 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
             active_memories=counts.get("active", 0),
             consolidated_memories=counts.get("consolidated", 0),
         )
+        if service.scheduler:
+            text += service.scheduler.metrics()
         return PlainTextResponse(content=text, media_type="text/plain; version=0.0.4")
 
     # --- Wake & Memory Routes (/v1 + legacy aliases) ---
@@ -936,8 +959,15 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
 
     @app.post("/v1/wake/query", response_model=QueryResponse, dependencies=[Depends(_verify_api_key)])
     @app.post("/wake/query", response_model=QueryResponse, dependencies=[Depends(_verify_api_key)])
-    def wake_query(req: QueryRequest) -> QueryResponse:
-        return service.query(req)
+    async def wake_query(req: QueryRequest) -> QueryResponse:
+        scheduler = service.scheduler
+        if scheduler:
+            scheduler.admit()
+        try:
+            return await run_in_threadpool(service.query, req)
+        finally:
+            if scheduler:
+                scheduler.release()
 
     @app.get("/v1/memories", dependencies=[Depends(_verify_api_key)])
     @app.get("/memories", dependencies=[Depends(_verify_api_key)])

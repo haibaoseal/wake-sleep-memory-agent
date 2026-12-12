@@ -8,10 +8,12 @@ import os
 import re
 import time
 from abc import ABC, abstractmethod
+from contextlib import nullcontext
 from copy import copy, deepcopy
+from functools import partial
 from pathlib import Path
 from threading import RLock
-from typing import Any
+from typing import Any, Callable
 
 from src.config import AppConfig
 from src.eval_gate.mab_adapter import AgentResponse, BaseMemoryAgent, count_tokens_fast
@@ -572,6 +574,83 @@ class HuggingFaceLoRABackend(BaseInferenceBackend):
                 conf = 0.25
         return text, round(conf, 4), ttft_ms
 
+    def generate_online(
+        self, encoded: list[list[int]], max_new_tokens: int
+    ) -> list[tuple[str, float, float]]:
+        """Keep CUDA exhaustion local to the affected batch."""
+        import torch
+
+        try:
+            return self._generate_online(encoded, max_new_tokens)
+        except torch.cuda.OutOfMemoryError:
+            pass
+        # Release the exception frame and its tensor references before clearing the cache.
+        torch.cuda.empty_cache()
+        raise MemoryError("CUDA allocation failed")
+
+    def _generate_online(
+        self, encoded: list[list[int]], max_new_tokens: int
+    ) -> list[tuple[str, float, float]]:
+        """Left-pad a serving batch and preserve per-sequence confidence for fallback."""
+        import torch
+
+        with self._model_lock, torch.inference_mode():
+            model = self._shared_holder[0] if self._shared_holder is not None else self.model
+            peft = bool(self._shared_holder[1]) if self._shared_holder is not None else self._peft_loaded
+            if model.device.type == "cuda":
+                free, _ = torch.cuda.mem_get_info(model.device)
+                if free < 1536 * 1024**2:
+                    raise MemoryError("Insufficient GPU headroom for inference")
+            first = FirstGeneratedToken(time.perf_counter())
+            width = max(map(len, encoded))
+            pad = self.tokenizer.pad_token_id
+            if pad is None:
+                pad = self.tokenizer.eos_token_id
+            ids = [[pad] * (width - len(row)) + row for row in encoded]
+            mask = [[0] * (width - len(row)) + [1] * len(row) for row in encoded]
+            context = nullcontext()
+            if peft:
+                if self.active_lora_version == "base":
+                    context = model.disable_adapter()
+                else:
+                    model.set_adapter(self.active_lora_version)
+            inputs = {
+                "input_ids": torch.tensor(ids, device=model.device),
+                "attention_mask": torch.tensor(mask, device=model.device),
+            }
+            # Match the tokenizer's single-sequence inputs on models using segment embeddings.
+            if "token_type_ids" in self.tokenizer.model_input_names:
+                inputs["token_type_ids"] = torch.zeros_like(inputs["input_ids"])
+            with context:
+                output = model.generate(
+                    **inputs,
+                    streamer=first,
+                    max_new_tokens=max_new_tokens,
+                    do_sample=self.temperature > 0,
+                    temperature=self.temperature if self.temperature > 0 else None,
+                    pad_token_id=pad,
+                    output_scores=True,
+                    return_dict_in_generate=True,
+                )
+            generated = output.sequences[:, width:]
+            # Gather only the chosen tokens' scores. Never concatenate the vocabulary logits.
+            log_probs = torch.stack([
+                torch.log_softmax(scores.float(), dim=-1).gather(1, token[:, None]).squeeze(1)
+                for scores, token in zip(output.scores, generated.T)
+            ], dim=1)
+            valid = generated.eq(self.tokenizer.eos_token_id).cumsum(dim=1).eq(0)
+            lengths = valid.sum(dim=1)
+            means = log_probs.masked_fill(~valid, 0).sum(dim=1) / lengths.clamp_min(1)
+            confidence = torch.where(lengths > 0, means.exp(), 0.35).tolist()
+            texts = self.tokenizer.batch_decode(generated.cpu(), skip_special_tokens=True)
+            results = []
+            for text, score in zip(texts, confidence):
+                text = text.strip()
+                if not text or text.lower() in {"unknown", "n/a"}:
+                    score = 0.25
+                results.append((text, round(score, 4), first.elapsed_ms()))
+            return results
+
     def generate_batch(
         self,
         prompts: list[str],
@@ -848,7 +927,7 @@ class WakeSleepMemoryAgent(BaseMemoryAgent):
 
     def _resolve_parametric_bridge(
         self,
-        backend: BaseInferenceBackend,
+        generate: Callable[[str, int], tuple[str, float, float]],
         question: str,
     ) -> tuple[str | None, str | None, str, float]:
         """Resolve a consolidated Hop-1 entity alias via the active LoRA adapter (zero DB lookups)."""
@@ -856,9 +935,9 @@ class WakeSleepMemoryAgent(BaseMemoryAgent):
         if not subject:
             return None, None, question, 0.0
         bridge_prompt = self.config.gating.parametric_bridge_template.format(subject=subject)
-        raw_resolved, _, bridge_ttft_ms = backend.generate(
+        raw_resolved, _, bridge_ttft_ms = generate(
             bridge_prompt,
-            max_new_tokens=self.config.gating.parametric_bridge_max_new_tokens,
+            self.config.gating.parametric_bridge_max_new_tokens,
         )
         cleaned = (
             raw_resolved.strip().splitlines()[0].strip(" .,:;\"'“”`")
@@ -895,12 +974,14 @@ class WakeSleepMemoryAgent(BaseMemoryAgent):
         context_id: int = 0,
         query_id: int = 0,
         use_parametric_bridge: bool | None = None,
+        inference: Callable[[BaseInferenceBackend, str, int], tuple[str, float, float]] | None = None,
     ) -> AgentResponse:
         """Gated CLS inference: optional parametric bridge -> active-only retrieval -> consolidated fallback."""
         t0 = time.perf_counter()
 
         with self.state_lock:
             backend = self.backend
+        generate = backend.generate if inference is None else partial(inference, backend)
         bridge_enabled = (
             self.config.gating.enable_parametric_bridge
             if use_parametric_bridge is None
@@ -913,7 +994,7 @@ class WakeSleepMemoryAgent(BaseMemoryAgent):
         effective_question = question
         if bridge_enabled and backend.active_lora_version != "base":
             bridge_subject, bridge_resolved, effective_question, bridge_ttft_ms = (
-                self._resolve_parametric_bridge(backend, question)
+                self._resolve_parametric_bridge(generate, question)
             )
             bridge_used = bridge_resolved is not None
 
@@ -926,9 +1007,7 @@ class WakeSleepMemoryAgent(BaseMemoryAgent):
                 allow_consolidated_fallback=False,
             )
         prompt = self._build_prompt(effective_question, prompt_template, retrieved)
-        output, confidence, answer_ttft_ms = backend.generate(
-            prompt, max_new_tokens=self.config.model.max_new_tokens
-        )
+        output, confidence, answer_ttft_ms = generate(prompt, self.config.model.max_new_tokens)
 
         # Pass 2: Uncertainty fallback -> recall consolidated memories if Pass 1 was uncertain
         if confidence < self.config.gating.uncertainty_fallback_threshold:
@@ -943,9 +1022,7 @@ class WakeSleepMemoryAgent(BaseMemoryAgent):
                 self.fallback_triggers += 1
                 retrieved = fallback_retrieved
                 prompt = self._build_prompt(effective_question, prompt_template, retrieved)
-                output, confidence, answer_ttft_ms = backend.generate(
-                    prompt, max_new_tokens=self.config.model.max_new_tokens
-                )
+                output, confidence, answer_ttft_ms = generate(prompt, self.config.model.max_new_tokens)
 
         elapsed_sec = time.perf_counter() - t0
         total_ttft_ms = bridge_ttft_ms + answer_ttft_ms if bridge_used else answer_ttft_ms

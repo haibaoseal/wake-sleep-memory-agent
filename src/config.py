@@ -122,6 +122,11 @@ class EvalGateConfig(BaseModel):
 
 
 class APIConfig(BaseModel):
+    batch_size: int = Field(default=0, ge=0, le=32)
+    batch_token_budget: int = Field(default=4096, ge=1)
+    batch_wait_ms: float = Field(default=3.0, ge=0, le=100)
+    max_inflight: int = Field(default=32, ge=1, le=128)
+    queue_timeout_ms: int = Field(default=10000, ge=1)
     host: str = "0.0.0.0"
     port: int = 8080
     auto_sleep_active_threshold: int = 20

@@ -157,13 +157,15 @@ def test_regression_evaluator_handles_real_llm_answer_formatting():
     assert RegressionEvaluator._matches_answer("mmlu", "O negative", "The universal donor is O negative.") is True
 
 
-def test_local_peft_candidate_is_isolated(tmp_path, monkeypatch):
-    """Exercise real HF/PEFT mounting with a tiny, locally generated checkpoint."""
+@pytest.fixture
+def local_peft(tmp_path, monkeypatch):
+    """A tiny trainable HF checkpoint for CPU-only adapter and batch tests."""
     torch = pytest.importorskip("torch")
     pytest.importorskip("peft")
     from peft import LoraConfig, get_peft_model
     from tokenizers import Tokenizer
     from tokenizers.models import WordLevel
+    from tokenizers.pre_tokenizers import Whitespace
     from transformers import GPT2Config, GPT2LMHeadModel, PreTrainedTokenizerFast
 
     from src.wake_engine.agent import HuggingFaceLoRABackend
@@ -172,13 +174,16 @@ def test_local_peft_candidate_is_isolated(tmp_path, monkeypatch):
     base_dir = tmp_path / "base"
     adapter_dir = tmp_path / "candidate"
     vocab = {"[UNK]": 0, "[EOS]": 1, "hello": 2, "world": 3}
+    word_tokenizer = Tokenizer(WordLevel(vocab, unk_token="[UNK]"))
+    word_tokenizer.pre_tokenizer = Whitespace()
     tokenizer = PreTrainedTokenizerFast(
-        tokenizer_object=Tokenizer(WordLevel(vocab, unk_token="[UNK]")),
+        tokenizer_object=word_tokenizer,
         unk_token="[UNK]", eos_token="[EOS]", pad_token="[EOS]",
     )
     tokenizer.save_pretrained(base_dir)
+    torch.manual_seed(42)
     model = GPT2LMHeadModel(GPT2Config(
-        vocab_size=len(vocab), n_layer=1, n_head=1, n_embd=8, n_positions=128,
+        vocab_size=len(vocab), n_layer=1, n_head=1, n_embd=8, n_positions=1024,
         eos_token_id=1, bos_token_id=1, pad_token_id=1,
     ))
     model.save_pretrained(base_dir)
@@ -193,6 +198,11 @@ def test_local_peft_candidate_is_isolated(tmp_path, monkeypatch):
     peft_model.save_pretrained(adapter_dir, save_embedding_layers=False)
 
     live = HuggingFaceLoRABackend(str(base_dir), load_in_4bit=False)
+    return live, adapter_dir
+
+
+def test_local_peft_candidate_is_isolated(tmp_path, local_peft):
+    live, adapter_dir = local_peft
     before, _, _ = live.generate("hello", max_new_tokens=2)
     shadow = live.for_evaluation()
     shadow.hot_swap_lora("candidate", adapter_dir)
@@ -228,3 +238,57 @@ def test_local_peft_candidate_is_isolated(tmp_path, monkeypatch):
         assert agent.db.count_by_status()["active"] == 1
     finally:
         agent.db.close()
+
+
+def test_online_scheduler_preserves_rows_versions_and_limits(local_peft):
+    from fastapi import HTTPException
+
+    from src.api.inference import InferenceScheduler
+    from src.config import APIConfig
+
+    live, adapter_dir = local_peft
+    other = live.for_evaluation()
+    other.hot_swap_lora("candidate", adapter_dir)
+    scheduler = InferenceScheduler(live, APIConfig(
+        batch_size=4, batch_wait_ms=0, max_inflight=4, batch_token_budget=8,
+    ))
+    for _ in range(4):
+        scheduler.admit()
+    with pytest.raises(HTTPException) as busy:
+        scheduler.admit()
+    assert busy.value.status_code == 429
+    with pytest.raises(HTTPException) as oversized:
+        scheduler.submit(live, "hello " * 7, 2)
+    assert oversized.value.status_code == 413
+
+    # Enqueue together so the worker sees the same FIFO independently of CPU speed.
+    specs = [(live, "hello", 2), (live, "hello world", 2),
+             (live, "world", 2), (other, "hello", 2)]
+    with scheduler._condition:
+        items = [scheduler.submit(*spec) for spec in specs]
+    for item, (backend, prompt, limit) in zip(items, specs):
+        text, confidence, _ = scheduler.wait(item)
+        expected, score, _ = backend.generate(prompt, limit)
+        assert text == expected
+        assert confidence == pytest.approx(score, abs=0.001)
+        scheduler.release()
+    assert [item.batch_size for item in items] == [2, 2, 1, 1]
+    assert "ws_inference_inflight 0" in scheduler.metrics()
+
+
+def test_queue_timeout_drops_pending_generation(local_peft):
+    from fastapi import HTTPException
+
+    from src.api.inference import InferenceScheduler
+    from src.config import APIConfig
+
+    live, _ = local_peft
+    scheduler = InferenceScheduler(live, APIConfig(batch_size=2, queue_timeout_ms=5))
+    with scheduler._condition:
+        pending = scheduler.submit(live, "hello", 2)
+        with pytest.raises(HTTPException) as expired:
+            scheduler.wait(pending)
+    assert expired.value.status_code == 503
+    assert pending.result.cancelled()
+    assert "ws_inference_queued 0" in scheduler.metrics()
+    assert "ws_inference_batches_total 0" in scheduler.metrics()

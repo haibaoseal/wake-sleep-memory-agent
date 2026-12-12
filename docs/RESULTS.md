@@ -184,14 +184,16 @@ Source: `reports/ablation/a11_scaling_100_aliases.json` · Model: `F:/WakeSleep/
 
 Source: `reports/ablation/a12_natural_dialogue_15b.json` · Model: `F:/WakeSleep/models/Qwen2.5-1.5B-Instruct` (`bf16`) · Datasets: `evals/free_text_conflicts_v2_test.jsonl` (`n=105`) & `evals/natural_dialogue_conflicts_v1.jsonl` (`30` scenarios / `60` queries)
 
+Dialogue scoring uses `polarity_quantity_v2`. The report includes all per-question predictions for offline replay.
+
 | Benchmark | Mode | Overall (%) | English (%) | Chinese (%) | Bilingual (%) |
 |---|---|---:|---:|---:|---:|
 | `v2_test` (105q) | `no_extraction_raw_rag` | 60.95 | 34.29 | 74.29 | 74.29 |
 | `v2_test` (105q) | `frozen_regex_state_machine` | 58.10 | 34.29 | 65.71 | 74.29 |
 | `v2_test` (105q) | `llm_15b_structured_extractor` | 40.00 | 34.29 | 34.29 | 51.43 |
-| `natural_dialogue_v1` (60q) | `no_extraction_raw_rag` | 83.33 | 95.00 | 85.00 | 70.00 |
-| `natural_dialogue_v1` (60q) | `frozen_regex_state_machine` | 83.33 | 95.00 | 85.00 | 70.00 |
-| `natural_dialogue_v1` (60q) | `llm_15b_structured_extractor` | 53.33 | 50.00 | 60.00 | 50.00 |
+| `natural_dialogue_v1` (60q) | `no_extraction_raw_rag` | 81.67 | 90.00 | 85.00 | 70.00 |
+| `natural_dialogue_v1` (60q) | `frozen_regex_state_machine` | 81.67 | 90.00 | 85.00 | 70.00 |
+| `natural_dialogue_v1` (60q) | `llm_15b_structured_extractor` | 56.67 | 50.00 | 65.00 | 55.00 |
 
 ## 15. Engineering Benchmark — SQLite B-Tree Entity Index Latency (1k / 10k / 100k Memories)
 
@@ -202,3 +204,24 @@ Source: `reports/perf/memory_scale_latency.json` · Storage: `SQLite3 + idx_memo
 | 1,000 | 0.38 | 0.55 | 0.187 | 0.317 | 0.389 | 0.738 | 100.0 |
 | 10,000 | 6.48 | 6.98 | 0.216 | 0.392 | 0.421 | 0.620 | 100.0 |
 | 100,000 | 66.94 | 69.52 | 0.213 | 0.378 | 0.431 | 0.686 | 100.0 |
+
+## 16. Local HTTP inference under concurrency
+
+Each pair uses the same eight retrieval questions on one RTX 4080 Laptop GPU. Longer answers use extended call signs. P95 includes the full HTTP round trip. VRAM is the sampled whole-device maximum for the batched run.
+
+| Model | Answer | Clients | Requests per run | Serial → batch req/s | Serial → batch P95 ms | Changed answers | VRAM MiB |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Qwen2.5-0.5B-Instruct | short | 1 | 64 | 12.37 → 13.28 | 131 → 125 | 0 | 2550 |
+| Qwen2.5-0.5B-Instruct | short | 4 | 64 | 12.66 → 23.26 | 384 → 197 | 0 | 2557 |
+| Qwen2.5-0.5B-Instruct | short | 8 | 64 | 12.63 → 33.50 | 661 → 260 | 0 | 2577 |
+| Qwen2.5-0.5B-Instruct | short | 16 | 64 | 12.97 → 46.07 | 1279 → 432 | 0 | 2602 |
+| Qwen2.5-0.5B-Instruct | short | 32 | 64 | 13.13 → 46.67 | 2465 → 758 | 0 | 2602 |
+| Qwen2.5-1.5B-Instruct | short | 1 | 64 | 9.86 → 11.98 | 139 → 116 | 0 | 4691 |
+| Qwen2.5-1.5B-Instruct | short | 4 | 64 | 10.43 → 18.98 | 420 → 238 | 0 | 4739 |
+| Qwen2.5-1.5B-Instruct | short | 8 | 64 | 10.66 → 26.22 | 790 → 329 | 0 | 4854 |
+| Qwen2.5-1.5B-Instruct | short | 16 | 64 | 10.60 → 33.38 | 1531 → 612 | 0 | 5086 |
+| Qwen2.5-1.5B-Instruct | short | 32 | 64 | 10.66 → 32.38 | 2995 → 1075 | 0 | 5103 |
+| Qwen2.5-1.5B-Instruct | longer | 16 | 96 | 2.56 → 14.16 | 6320 → 1488 | 0 | 4889 |
+| Qwen2.5-1.5B-Instruct | longer | 32 | 96 | 2.58 → 14.18 | 12423 → 2557 | 0 | 4889 |
+
+See [the run summary](../reports/perf/serving_concurrency.json) for token rates, queue times, batch sizes and the separate overload test.

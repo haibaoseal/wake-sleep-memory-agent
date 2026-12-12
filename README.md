@@ -35,7 +35,7 @@ Every metric below is traced to committed JSON artifacts under `reports/` (see a
 | **100-Alias Capacity Limit (A11)** | 100 aliases + 200 updates / 100 unseen-style q (`1.5B`, `bge-m3`) | 2-Hop Graph `92.0%` (`439 ms` e2e); 2-Pass SM `100.0%` | CLS bridge drops to **`23.0%`** (`86.0%` overall, `0.80%` drop) | [`a11_scaling_100_aliases.json`](reports/ablation/a11_scaling_100_aliases.json) |
 | **Anti-Forgetting (A7 / A2)** | Full 500-item GSM8K CoT + MMLU (`0.5B`, `41.40%` base, 3 seeds) | Ext CoT replay `8.53%` drop; `0:1` `4.33%`; `0:1_kl_l2` `3.00%` | Self-distill + KL + L2-SP: **`0.40%`** (1-cyc), **`0.67%`** (`1:3`, 5-cyc) | [`a7_self_distill_kl.json`](reports/ablation/a7_self_distill_kl.json), [`a2_replay_ratio.json`](reports/ablation/a2_replay_ratio.json) |
 | **0.5B Attribution & Merge (A1 / A8)** | 105 facts & warm-GPU `merge_and_unload()` (`0.5B`, 3 seeds) | Unmerged PEFT `102.76 ms`; LoRA-only `25.40%` | Merged **`57.88 ms`** (`-44.88 ms`); Selective Ret+LoRA `88.89%` (Ret-only `94.29%`) | [`a1_memory_source.json`](reports/ablation/a1_memory_source.json), [`a8_merged_lora_and_budget.json`](reports/ablation/a8_merged_lora_and_budget.json) |
-| **Natural Dialogue & Free-Text (A12)** | Held-out `v2_test` (105q) & `natural_dialogue_v1` (60q, `1.5B`, `bge-m3`) | Raw RAG **`60.95%`** (`v2_test`) / **`83.33%`** (dialogue) | `1.5B` JSON extractor `40.00%` / **`53.33%`** (write-time loss) | [`a12_natural_dialogue_15b.json`](reports/ablation/a12_natural_dialogue_15b.json) |
+| **Natural Dialogue & Free-Text (A12)** | Held-out `v2_test` (105q) & `natural_dialogue_v1` (60q, `1.5B`, `bge-m3`) | Raw RAG **`60.95%`** (`v2_test`) / **`81.67%`** (dialogue) | `1.5B` JSON extractor `40.00%` / **`56.67%`** (write-time loss) | [`a12_natural_dialogue_15b.json`](reports/ablation/a12_natural_dialogue_15b.json) |
 | **Storage Latency (100k Rows)** | SQLite entity lookup across 100,000 rows (200 queries) | Legacy `LIKE` scan `66.94 ms` P50 | B-Tree index **`0.213 ms`** P50 (`0.378 ms` P95, 2-hop `0.431 ms`) | [`memory_scale_latency.json`](reports/perf/memory_scale_latency.json) |
 
 ---
@@ -43,7 +43,7 @@ Every metric below is traced to committed JSON artifacts under `reports/` (see a
 ## Practical Takeaways & Honest Limits
 
 - **Retrieval-first for production, LoRA as a bounded hot-tier**: On single-hop facts (`A1`, `A9`), large alias tables (`A11`: `N=100` where LoRA bridge recall falls to `23.0%`), and entities requiring instant deletion, the retrieval conflict state machine (`2-Hop Active-Graph` `92.0%` in 1 LLM call, `2-Pass SM` `97.22%–100.0%` in 2 LLM calls) is strictly safer and scales without weight saturation. Merged `L14–27` MLP-LoRA (`A9`, `A10`) only shines on small, stable hot-entity sets (`N <= ~12`) where eliminating Hop-1 DB lookups saves prompt tokens (`-22%`).
-- **Unstructured natural dialogue remains a clear gap (`A3`, `A12`)**: On free-text and multi-turn natural dialogues (coreference, temporal shifts, negations), both frozen regexes (`58.10%` on `v2_test`) and `1.5B` write-time JSON extraction (`40.00%` `v2_test`, `53.33%` natural dialogue) underperform storing raw turns with `BAAI/bge-m3` (`60.95%` / `83.33%`). Structured state-machine overrides should be applied to structured facts or explicit API `entity_key` updates, keeping raw-text retrieval as fallback for free-form chat.
+- **Natural dialogue (A12)** — Raw retrieval with `BAAI/bge-m3` ties frozen regex at `81.67%` on 60 dialogue questions and leads it on held-out free text (`60.95%` vs `58.10%`). The 1.5B JSON extractor scores `56.67%` and `40.00%` respectively. Keep raw turns available for free-form chat.
 - **Anti-forgetting & statistical power limits (`A2`, `A6`, `A7`)**: On `n=500` regression items, paired CoT bootstrap half-width is `~1.9–2.0 pp`, so a strict `1.50%` upper-bound gate sits inside the sampling noise floor (`1/3` seeds promoted in `A6` and `A10`; `3/3` vs `0/6` controls at a power-matched `3.00%` cut; `n >= 1500` needed for >80% power at `1.5%`). Tight KL/L2 regularization also trades off 5-cycle 0.5B internalization (`1.85%–5.56%`).
 - **Single-node scope & template-overlap isolation**: Storage uses single-node SQLite + local Qdrant (not a multi-replica cluster). Leakage controls enforce template bucket separation and exact/normalized dataset overlap checks (`tests/test_no_leakage.py`), which do not rule out latent pretraining overlap. Cross-session laptop GPU TTFT values are not directly comparable; use same-session numbers only.
 
@@ -83,7 +83,26 @@ curl -X POST http://127.0.0.1:8080/v1/wake/query -H "Content-Type: application/j
 curl http://127.0.0.1:8080/metrics
 ```
 
-### 3. Docker & Reproducing Real-GPU Benchmarks
+### 3. Single-GPU inference and concurrency
+
+Both local Qwen profiles enable a single FIFO worker for the HF query path. It batches up to 8 generations with the same backend instance and output limit, waits up to 3 ms for peers and caps padded input plus reserved output at 4,096 tokens per batch. Each query keeps its adapter across bridge and fallback passes. Set `api.batch_size: 0` to restore serial generation.
+
+- Up to 32 requests can be in flight. Saturation returns 429, an oversized prompt returns 413, and a 10 s queue timeout or insufficient GPU memory returns 503. The worker checks for 1.5 GiB of free CUDA memory before generation. Running batches finish together.
+- Responses include cumulative `queue_ms` and final `batch_size`. Model TTFT excludes queueing. Use client HTTP latency for end-to-end comparisons and `/metrics` for `ws_inference_*` counters and peak PyTorch allocations.
+- At 32 clients, short-answer throughput went from 13.13 to 46.67 req/s (0.5B) and 10.66 to 32.38 req/s (1.5B). Start with **16 clients** on this laptop. For longer 1.5B answers, 16 and 32 clients reached 14.16 and 14.18 req/s, while HTTP P95 rose from 1.49 to 2.56 s.
+- [Full results](docs/RESULTS.md#16-local-http-inference-under-concurrency) cover one run per setting on eight repeated retrieval prompts, greedy decoding, up to 24 new tokens and in-memory storage. All 832 paired outputs matched between paths. The 0.5B short-answer run matched the expected string on 56/64 requests at each level. These figures measure local serving performance.
+
+Run each checkpoint separately with CUDA and the service, train and dev extras installed. The harness starts a loopback service with isolated state and writes per-request data. Replace the path for the 0.5B comparison.
+
+```powershell
+$model = "F:/WakeSleep/models/Qwen2.5-1.5B-Instruct"
+python -m scripts.benchmark_serving --model $model --batch-size 0 --output outputs/serial.json
+python -m scripts.benchmark_serving --model $model --batch-size 8 --baseline outputs/serial.json --output outputs/batched.json
+# For longer answers append --long --requests 96 --concurrency 16 32 to both commands.
+python -m scripts.benchmark_serving --model F:/WakeSleep/models/Qwen2.5-0.5B-Instruct --batch-size 8 --capacity 8 --long --concurrency 32 --overload --output outputs/overload.json
+```
+
+### 4. Docker & Reproducing Real-GPU Benchmarks
 
 ```bash
 # CPU container (optional GPU build: --build-arg FLAVOR=gpu)
