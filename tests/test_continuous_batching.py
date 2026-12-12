@@ -6,6 +6,7 @@ from src.api.inference import InferenceScheduler
 from src.config import APIConfig
 from src.wake_engine.agent import HuggingFaceLoRABackend
 from src.wake_engine.continuous import ContinuousDecoder
+from src.wake_engine.paged_kv import BlockTable, PagedStep, PagePool
 
 
 @pytest.fixture
@@ -127,3 +128,119 @@ def test_sampling_does_not_silently_switch_to_greedy(qwen):
     scheduler.wait(scheduler.submit(qwen, "blue", 2))
     assert "ws_inference_static_fallbacks_total 1\n" in scheduler.metrics()
     assert "ws_inference_decode_iterations_total 0\n" in scheduler.metrics()
+
+
+def test_free_list_is_atomic_and_reuses_fragmented_blocks():
+    pool = PagePool(8, 2)
+    a, b = BlockTable(), BlockTable()
+    pool.extend(a, 2)
+    pool.extend(b, 1)
+    pool.extend(a, 3)
+    assert a.pages == [0, 2, 3] and b.pages == [1]
+    with pytest.raises(MemoryError):
+        pool.extend(b, 2)
+    assert b.length == 1 and b.pages == [1]
+    pool.release(a)
+    pool.extend(b, 4)
+    assert b.pages == [1, 3, 2] and pool.reuses == 2
+    pool.release(b)
+    assert pool.used == 0 and len(set(pool.free)) == 4
+
+
+def test_page_config_rejects_impossible_budgets():
+    with pytest.raises(ValueError):
+        APIConfig(continuous_batching=True, batch_size=2, kv_page_size=8, batch_token_budget=17)
+    with pytest.raises(ValueError):
+        APIConfig(prefill_chunk_tokens=128)
+    with pytest.raises(ValueError):
+        APIConfig(kv_page_size=16)
+
+
+def test_paged_logits_match_full_history_across_reused_pages(qwen):
+    import torch
+
+    pool = PagePool(32, 2)
+    a, b, c = BlockTable(), BlockTable(), BlockTable()
+    histories = {a: [], b: [], c: []}
+    with torch.inference_mode():
+        pool.allocate(qwen.model)
+        for tables, chunks in [
+            ([a, b], [[2, 3, 4], [5]]),
+            ([a, b], [[4], [3, 5, 2]]),
+            ([b, c], [[4, 2], [4, 3, 2]]),
+            ([c, b], [[5], [3]]),
+        ]:
+            if c in tables and a.pages:
+                pool.release(a)
+            view = PagedStep(pool, tables, chunks, 0)
+            result = qwen.model(
+                input_ids=view.input_ids,
+                attention_mask=view.mask,
+                position_ids=view.position_ids,
+                past_key_values=view,
+                use_cache=True,
+            )
+            for i, (t, chunk) in enumerate(zip(tables, chunks, strict=True)):
+                histories[t].extend(chunk)
+                expected = qwen.model(input_ids=torch.tensor([histories[t]]), use_cache=False).logits
+                torch.testing.assert_close(
+                    result.logits[i, -len(chunk) :], expected[0, -len(chunk) :], atol=1e-5, rtol=1e-5
+                )
+    assert pool.reuses >= 2
+    assert set(b.pages).isdisjoint(c.pages)
+
+
+@pytest.mark.parametrize("budget", [0, 1, 4, 7])
+def test_chunked_generation_matches_dense_and_frees_pages(qwen, budget):
+    pool = PagePool(32, 2)
+    decoder = ContinuousDecoder(qwen, pool, budget)
+    prompts = [("blue", 2), ("green red blue yellow blue red green red blue green yellow blue", 4)]
+    expected = [qwen.generate(text, limit) for text, limit in prompts]
+    live = [0, 1]
+    arrivals = [(qwen.tokenizer.encode(text), limit) for text, limit in prompts]
+    for _ in range(20):
+        done = decoder.step(arrivals)
+        arrivals = []
+        for index in sorted(done, reverse=True):
+            orig = live.pop(index)
+            assert done[index][0] == expected[orig][0]
+            assert done[index][1] == pytest.approx(expected[orig][1], abs=0.001)
+            if budget and orig == 0:
+                assert decoder.rows[0].table.length < 12
+        if not live:
+            break
+    assert not live and pool.used == 0
+    assert decoder.prefill_tokens == 13
+    if budget:
+        assert decoder.max_prefill_width <= budget
+        assert decoder.partial_chunks and decoder.interleaved
+    decoder.close()
+    assert pool.storage is None
+
+
+def test_scheduler_admits_by_reserved_pages_and_reclaims_on_error(qwen):
+    scheduler = InferenceScheduler(
+        qwen,
+        APIConfig(
+            continuous_batching=True,
+            batch_size=3,
+            batch_wait_ms=0,
+            batch_token_budget=12,
+            kv_page_size=2,
+            prefill_chunk_tokens=3,
+        ),
+    )
+    with scheduler._condition:
+        requests = [scheduler.submit(qwen, text, 2) for text in ("red", "blue blue blue blue blue", "yellow")]
+    for item in requests:
+        scheduler.wait(item)
+    assert [item.batch_size for item in requests[:2]] == [2, 2]
+    assert "ws_inference_kv_pages_used 0\n" in scheduler.metrics()
+    pool = PagePool(4, 2)
+    decoder = ContinuousDecoder(qwen, pool)
+    try:
+        with pytest.raises(MemoryError):
+            decoder.step([([2, 3], 3), ([4, 5, 3], 3)])
+    finally:
+        decoder.close()
+    assert pool.used == 0 and pool.storage is None

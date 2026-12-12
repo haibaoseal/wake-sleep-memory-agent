@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 _ENV_VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-(.*?))?\}")
 
@@ -123,6 +123,8 @@ class EvalGateConfig(BaseModel):
 
 class APIConfig(BaseModel):
     continuous_batching: bool = False
+    kv_page_size: int = Field(default=0, ge=0, le=256)
+    prefill_chunk_tokens: int = Field(default=0, ge=0)
     batch_size: int = Field(default=0, ge=0, le=32)
     batch_token_budget: int = Field(default=4096, ge=1)
     batch_wait_ms: float = Field(default=3.0, ge=0, le=100)
@@ -131,6 +133,17 @@ class APIConfig(BaseModel):
     host: str = "0.0.0.0"
     port: int = 8080
     auto_sleep_active_threshold: int = 20
+
+    @model_validator(mode="after")
+    def validate_paging(self) -> APIConfig:
+        if self.kv_page_size:
+            if not self.continuous_batching or not self.batch_size:
+                raise ValueError("KV pages require continuous batching and a positive batch size")
+            if self.batch_token_budget % self.kv_page_size:
+                raise ValueError("batch_token_budget must be a multiple of kv_page_size")
+        elif self.prefill_chunk_tokens:
+            raise ValueError("Chunked prefill requires kv_page_size")
+        return self
 
 
 class AppConfig(BaseModel):

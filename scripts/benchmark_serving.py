@@ -37,9 +37,11 @@ def percentile(values, p):
     return round(sorted(values)[math.ceil(len(values) * p / 100) - 1], 2)
 
 
-def request_one(client, index, facts):
+def request_one(client, index, facts, context_words=0):
     name, expected = facts[index % len(facts)]
     question = f"What is the call sign for {name}?"
+    if context_words and index % 4 == 3:
+        question = "Background notes:" + " context" * context_words + "\n" + question
     started = time.perf_counter()
     try:
         response = client.post("/v1/wake/query", json={"question": question})
@@ -61,7 +63,7 @@ def request_one(client, index, facts):
         return {"error": type(exc).__name__, "ms": (time.perf_counter() - started) * 1000}
 
 
-def measure(client, tokenizer, count, concurrency, facts):
+def measure(client, tokenizer, count, concurrency, facts, context_words=0):
     samples = []
     stop = threading.Event()
     sampler = threading.Thread(target=sample_memory, args=(["load"], samples, stop), daemon=True)
@@ -69,7 +71,7 @@ def measure(client, tokenizer, count, concurrency, facts):
     try:
         with ThreadPoolExecutor(max_workers=concurrency) as pool:
             start = time.perf_counter()
-            rows = list(pool.map(lambda i: request_one(client, i, facts), range(count)))
+            rows = list(pool.map(lambda i: request_one(client, i, facts, context_words), range(count)))
             seconds = time.perf_counter() - start
     finally:
         stop.set()
@@ -98,7 +100,7 @@ def measure(client, tokenizer, count, concurrency, facts):
 
 def compare_answers(baseline, run):
     """Pair by submission order, even when responses finish out of order."""
-    for key in ("model", "max_new_tokens", "long", "mixed"):
+    for key in ("model", "max_new_tokens", "long", "mixed", "context_words"):
         if baseline.get(key, False) != run.get(key, False):
             raise ValueError(f"Unmatched load profiles for {key}")
     by_level = {level["concurrency"]: level for level in baseline["levels"]}
@@ -123,6 +125,9 @@ def main():
     parser.add_argument("--requests", type=int, default=64)
     parser.add_argument("--batch-size", type=int, default=8, help="0 uses the original serial path")
     parser.add_argument("--continuous", action="store_true", help="Use token-level continuous batching")
+    parser.add_argument("--context-words", type=int, default=0, help="Extend every fourth prompt")
+    parser.add_argument("--page-size", type=int, default=0)
+    parser.add_argument("--prefill-chunk", type=int, default=0)
     parser.add_argument("--capacity", type=int, default=32)
     parser.add_argument("--mixed", action="store_true", help="Alternate short and extended call signs")
     parser.add_argument(
@@ -157,6 +162,8 @@ def main():
     api = {
         "batch_size": args.batch_size,
         "continuous_batching": args.continuous,
+        "kv_page_size": args.page_size,
+        "prefill_chunk_tokens": args.prefill_chunk,
         "max_inflight": args.capacity,
         "batch_token_budget": 4096,
         "batch_wait_ms": 3,
@@ -178,6 +185,7 @@ def main():
         "api": api,
         "long": args.long,
         "mixed": args.mixed,
+        "context_words": args.context_words,
         "gpu_total_mib": total,
         "before_load_mib": used,
         "max_new_tokens": 24,
@@ -205,7 +213,7 @@ def main():
             for name, value in facts:
                 ingest(client, f"call sign for {name}", f"The call sign for {name} is {value}.", value)
             for i in range(len(FACTS)):
-                if "error" in request_one(client, i, facts):
+                if "error" in request_one(client, i, facts, args.context_words):
                     raise RuntimeError("Warmup failed")
             metrics = client.get("/metrics").text
             if not any(
@@ -224,7 +232,16 @@ def main():
                 ):
                     raise RuntimeError("Continuous decoder did not run on this checkpoint")
             for c in args.concurrency:
-                level = measure(client, tokenizer, args.requests, c, facts)
+                level = measure(client, tokenizer, args.requests, c, facts, args.context_words)
+                if args.context_words:
+                    for large, label in ((False, "normal"), (True, "long")):
+                        rows = [
+                            r
+                            for i, r in enumerate(level["rows"])
+                            if (i % 4 == 3) == large and "error" not in r
+                        ]
+                        level[label + "_prompt_p95_ms"] = percentile([r["ms"] for r in rows], 95)
+                        level[label + "_prompt_ttft_p95_ms"] = percentile([r["ttft_ms"] for r in rows], 95)
                 if args.mixed:
                     for parity, label in enumerate(("short", "extended")):
                         rows = [r for r in level["rows"][parity::2] if "error" not in r]
@@ -243,6 +260,24 @@ def main():
                     for key in ("refilled_sequences", "decode_iterations", "static_fallbacks"):
                         metric = "ws_inference_" + key + "_total"
                         level[key] = int(current[metric]) - int(counters[metric])
+                    if args.page_size:
+                        for key in (
+                            "kv_allocations",
+                            "kv_reuses",
+                            "prefill_steps",
+                            "partial_chunks",
+                            "interleaved_steps",
+                            "prefill_tokens",
+                        ):
+                            metric = "ws_inference_" + key + "_total"
+                            level[key] = int(current[metric]) - int(counters[metric])
+                        if not level["kv_allocations"] or int(current["ws_inference_kv_pages_used"]):
+                            raise RuntimeError("KV paging inactive or leaked pages")
+                        if (
+                            args.prefill_chunk
+                            and int(current["ws_inference_prefill_padded_peak"]) > args.prefill_chunk
+                        ):
+                            raise RuntimeError("Prefill budget exceeded")
                     counters = current
                     if not level["decode_iterations"] or level["static_fallbacks"]:
                         raise RuntimeError("Unsupported or inactive continuous decoding during measurement")

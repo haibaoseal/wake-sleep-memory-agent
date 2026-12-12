@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from src.config import APIConfig
 from src.wake_engine.agent import BaseInferenceBackend, HuggingFaceLoRABackend
 from src.wake_engine.continuous import ContinuousDecoder
+from src.wake_engine.paged_kv import PagePool
 
 Generation = tuple[str, float, float]
 
@@ -44,6 +45,8 @@ class InferenceScheduler:
         self._inflight = 0
         self._batches = self._scheduled = self._rejected = self._expired = self._failed = 0
         self._wait_ms = 0.0
+        self._pages = self._peak_pages = self._allocated = self._reused = 0
+        self._chunks = self._partial = self._interleaved = self._prefill_tokens = self._max_prefill = 0
         self._iterations = self._refills = self._active = self._fallbacks = 0
 
     def admit(self) -> None:
@@ -60,6 +63,15 @@ class InferenceScheduler:
     def metrics(self) -> str:
         with self._condition:
             return (
+                f"ws_inference_kv_pages_used {self._pages}\n"
+                f"ws_inference_kv_pages_peak {self._peak_pages}\n"
+                f"ws_inference_kv_allocations_total {self._allocated}\n"
+                f"ws_inference_kv_reuses_total {self._reused}\n"
+                f"ws_inference_prefill_steps_total {self._chunks}\n"
+                f"ws_inference_prefill_tokens_total {self._prefill_tokens}\n"
+                f"ws_inference_prefill_padded_peak {self._max_prefill}\n"
+                f"ws_inference_partial_chunks_total {self._partial}\n"
+                f"ws_inference_interleaved_steps_total {self._interleaved}\n"
                 f"ws_inference_decode_iterations_total {self._iterations}\n"
                 f"ws_inference_refilled_sequences_total {self._refills}\n"
                 f"ws_inference_continuous_active {self._active}\n"
@@ -99,6 +111,11 @@ class InferenceScheduler:
         first = active[0] if active else self._queue[0]
         deadline = first.arrival + min(self.config.batch_wait_ms, self.config.queue_timeout_ms) / 1000
         batch: list[_Pending] = []
+        page = self.config.kv_page_size
+        # Fallback backends still allocate dense tensors and need padded admission.
+        if page and not ContinuousDecoder.supported(first.backend):
+            page = 0
+        reserved = sum((len(q.tokens) + q.limit + page - 1) // page for q in active) if page else 0
         longest = max((len(q.tokens) + q.limit for q in active), default=0)
         while len(batch) + len(active) < self.config.batch_size:
             if not self._queue:
@@ -112,10 +129,15 @@ class InferenceScheduler:
                 continue
             item = self._queue[0]
             longest = max(longest, len(item.tokens) + item.limit)
+            if page:
+                reserved += (len(item.tokens) + item.limit + page - 1) // page
+                cost = reserved * page
+            else:
+                cost = longest * (len(batch) + len(active) + 1)
             if (
                 item.backend is not first.backend
                 or item.limit != first.limit
-                or longest * (len(batch) + len(active) + 1) > self.config.batch_token_budget
+                or cost > self.config.batch_token_budget
             ):
                 break
             batch.append(self._queue.popleft())
@@ -146,13 +168,42 @@ class InferenceScheduler:
     def _continuous(self, batch: list[_Pending]) -> None:
         # Keep the list in sync with the decoder. If a step fails the caller
         # releases only the still-live futures, including any new arrivals.
-        decoder = ContinuousDecoder(batch[0].backend)
+        size = self.config.kv_page_size
+        pool = PagePool(self.config.batch_token_budget, size) if size else None
+        decoder = ContinuousDecoder(batch[0].backend, pool, self.config.prefill_chunk_tokens)
+        try:
+            self._drive(batch, decoder)
+        finally:
+            decoder.close()
+            with self._condition:
+                self._pages = 0
+
+    def _drive(self, batch: list[_Pending], decoder: ContinuousDecoder) -> None:
         new = batch.copy()
+        allocated = reused = steps = partial = interleaved = tokens = 0
         while batch:
             with self._condition:
                 self._active = len(batch)
                 self._iterations += 1
             done = decoder.step([(q.tokens, q.limit) for q in new])
+            pool = decoder.pool
+            if pool:
+                with self._condition:
+                    self._pages = pool.used
+                    self._peak_pages = max(self._peak_pages, pool.peak)
+                    self._max_prefill = max(self._max_prefill, decoder.max_prefill_width)
+                    self._allocated += pool.allocations - allocated
+                    self._reused += pool.reuses - reused
+                    self._chunks += decoder.prefill_steps - steps
+                    self._partial += decoder.partial_chunks - partial
+                    self._interleaved += decoder.interleaved - interleaved
+                    self._prefill_tokens += decoder.prefill_tokens - tokens
+                    allocated, reused, steps = pool.allocations, pool.reuses, decoder.prefill_steps
+                    partial, interleaved, tokens = (
+                        decoder.partial_chunks,
+                        decoder.interleaved,
+                        decoder.prefill_tokens,
+                    )
             for i in sorted(done, reverse=True):
                 batch.pop(i).result.set_result(done[i])
             with self._condition:

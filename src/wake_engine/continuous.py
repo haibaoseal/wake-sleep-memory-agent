@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from src.wake_engine.agent import HuggingFaceLoRABackend
+from src.wake_engine.paged_kv import BlockTable, PagedStep, PagePool
 
 
 @dataclass
@@ -17,6 +18,8 @@ class _Sequence:
     output: list[int] = field(default_factory=list)
     logprob: float = 0.0
     ttft_ms: float = 0.0
+    started: float = field(default_factory=time.perf_counter)
+    table: BlockTable = field(default_factory=BlockTable)
 
     @property
     def length(self) -> int:
@@ -59,7 +62,13 @@ def _compact(groups: list[tuple[Any, list[int], int]], width: int) -> Any:
 class ContinuousDecoder:
     """One iteration advances every live row and prefills only new arrivals."""
 
-    def __init__(self, backend: HuggingFaceLoRABackend) -> None:
+    def __init__(
+        self, backend: HuggingFaceLoRABackend, pool: PagePool | None = None, prefill_budget: int = 0
+    ) -> None:
+        self.pool = pool
+        self.prefill_budget = prefill_budget
+        self.prefill_steps = self.partial_chunks = self.interleaved = self.prefill_tokens = 0
+        self.max_prefill_width = 0
         self.backend = backend
         self.rows: list[_Sequence] = []
         self.cache: Any = None
@@ -126,18 +135,18 @@ class ContinuousDecoder:
                 device = self.backend.model.device
                 if device.type == "cuda" and torch.cuda.mem_get_info(device)[0] < 1536 * 1024**2:
                     raise MemoryError("Insufficient GPU headroom for continuous inference")
+                if self.pool is not None:
+                    return self._paged_advance(arrivals, self.pool)
                 return self._advance(arrivals)
         except torch.cuda.OutOfMemoryError:
             pass
-        self.cache = None
+        self.close()
         torch.cuda.empty_cache()
         raise MemoryError("CUDA allocation failed in continuous decoding")
 
     def _advance(self, arrivals: list[tuple[list[int], int]]) -> dict[int, tuple[str, float, float]]:
         import torch
-        from transformers import RepetitionPenaltyLogitsProcessor
 
-        started = time.perf_counter()
         new = [_Sequence(prompt, limit) for prompt, limit in arrivals]
         logits, groups = [], []
         rows = self.rows + new
@@ -147,6 +156,23 @@ class ContinuousDecoder:
                 logits.append(scores)
                 groups.append((kv, len(group)))
         scores = torch.cat(logits) if len(logits) > 1 else logits[0]
+        finished = self._sample(rows, scores)
+        self.rows = [row for i, row in enumerate(rows) if i not in finished]
+        # The output token from this step enters KV on the next iteration.
+        width = max((row.length - 1 for row in self.rows), default=0)
+        offset = 0
+        parts = []
+        for kv, count in groups:
+            keep = [j for j in range(count) if offset + j not in finished]
+            parts.append((kv, keep, count))
+            offset += count
+        self.cache = _compact(parts, width)
+        return finished
+
+    def _sample(self, rows: list[_Sequence], scores: Any) -> dict[int, tuple[str, float, float]]:
+        import torch
+        from transformers import RepetitionPenaltyLogitsProcessor
+
         if self.penalty != 1.0:
             width = max(r.length for r in rows)
             history = [[self.pad] * (width - r.length) + r.prompt + r.output for r in rows]
@@ -155,12 +181,12 @@ class ContinuousDecoder:
         tokens = scores.argmax(dim=1, keepdim=True)
         logprobs = scores.log_softmax(dim=1).gather(1, tokens)
         chosen = torch.cat((tokens.float(), logprobs), dim=1).tolist()
-        elapsed = (time.perf_counter() - started) * 1000
+        now = time.perf_counter()
 
         finished = {}
         for i, (row, (token, lp)) in enumerate(zip(rows, chosen, strict=True)):
             if not row.output:
-                row.ttft_ms = elapsed
+                row.ttft_ms = (now - row.started) * 1000
             if int(token) not in self.eos:
                 row.output.append(int(token))
                 row.logprob += lp
@@ -172,14 +198,71 @@ class ContinuousDecoder:
                 score = 0.25
             finished[i] = (text, round(score, 4), row.ttft_ms)
 
-        self.rows = [row for i, row in enumerate(rows) if i not in finished]
-        # The output token from this step enters KV on the next iteration.
-        width = max((row.length - 1 for row in self.rows), default=0)
-        offset = 0
-        parts = []
-        for kv, count in groups:
-            keep = [j for j in range(count) if offset + j not in finished]
-            parts.append((kv, keep, count))
-            offset += count
-        self.cache = _compact(parts, width)
+        return finished
+
+    def close(self) -> None:
+        if self.pool is not None:
+            for row in self.rows:
+                self.pool.release(row.table)
+            self.pool.storage = None
+        self.cache = None
+        self.rows.clear()
+
+    def _paged_advance(
+        self, arrivals: list[tuple[list[int], int]], pool: PagePool
+    ) -> dict[int, tuple[str, float, float]]:
+        import torch
+
+        self.rows.extend(_Sequence(prompt, limit) for prompt, limit in arrivals)
+        pool.allocate(self.backend.model)
+        decode = [i for i, row in enumerate(self.rows) if row.output]
+        pending = [i for i, row in enumerate(self.rows) if not row.output]
+        # Bound *padded* prefill work across the whole iteration. Oldest rows
+        # progress first even when the budget is smaller than the batch size.
+        if self.prefill_budget:
+            pending = pending[: self.prefill_budget]
+        ready: list[int] = []
+        logits = []
+        for indices, is_prefill in ((decode, False), (pending, True)):
+            if not indices:
+                continue
+            group = [self.rows[i] for i in indices]
+            if is_prefill:
+                span = (self.prefill_budget // len(group)) if self.prefill_budget else None
+                chunks = [r.prompt[r.table.length :][:span] for r in group]
+                self.prefill_steps += 1
+                self.prefill_tokens += sum(map(len, chunks))
+                self.interleaved += int(bool(decode))
+                self.max_prefill_width = max(self.max_prefill_width, len(group) * max(map(len, chunks)))
+            else:
+                chunks = [[r.output[-1]] for r in group]
+            view = PagedStep(pool, [r.table for r in group], chunks, self.pad)
+            complete = [j for j, r in enumerate(group) if r.table.length >= len(r.prompt)]
+            self.partial_chunks += len(group) - len(complete)
+            model = self.backend.model
+            kwargs = dict(
+                input_ids=view.input_ids,
+                attention_mask=view.mask,
+                position_ids=view.position_ids,
+                past_key_values=view,
+                use_cache=True,
+                return_dict=True,
+            )
+            if not complete:
+                # Intermediate chunks populate KV only. Skip the vocabulary head.
+                model.model(**kwargs)
+                continue
+            scores = model(**kwargs, logits_to_keep=1).logits[:, -1].float()
+            if len(complete) < len(group):
+                scores = scores.index_select(0, torch.tensor(complete, device=scores.device))
+            logits.append(scores)
+            ready.extend(indices[j] for j in complete)
+
+        if not ready:
+            return {}
+        scores = torch.cat(logits) if len(logits) > 1 else logits[0]
+        sampled = self._sample([self.rows[i] for i in ready], scores)
+        finished = {ready[i]: result for i, result in sampled.items()}
+        for i in sorted(finished, reverse=True):
+            pool.release(self.rows.pop(i).table)
         return finished
