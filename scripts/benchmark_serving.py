@@ -98,7 +98,7 @@ def measure(client, tokenizer, count, concurrency, facts):
 
 def compare_answers(baseline, run):
     """Pair by submission order, even when responses finish out of order."""
-    for key in ("model", "max_new_tokens", "long"):
+    for key in ("model", "max_new_tokens", "long", "mixed"):
         if baseline.get(key, False) != run.get(key, False):
             raise ValueError(f"Unmatched load profiles for {key}")
     by_level = {level["concurrency"]: level for level in baseline["levels"]}
@@ -123,6 +123,7 @@ def main():
     parser.add_argument("--requests", type=int, default=64)
     parser.add_argument("--batch-size", type=int, default=8, help="0 uses the original serial path")
     parser.add_argument("--capacity", type=int, default=32)
+    parser.add_argument("--mixed", action="store_true", help="Alternate short and extended call signs")
     parser.add_argument(
         "--long", action="store_true", help="Use long call signs with variable decode lengths"
     )
@@ -134,9 +135,13 @@ def main():
         parser.error("Use a separate output and a successful profile with --baseline")
     baseline = json.loads(args.baseline.read_text(encoding="utf-8")) if args.baseline else None
     facts = FACTS
-    if args.long:
+    if args.long and args.mixed:
+        parser.error("--long and --mixed are mutually exclusive")
+    if args.long or args.mixed:
         facts = [
-            (name, f"{value} {i:03} North Division Sector {100 + i} Delta")
+            (name, value)
+            if args.mixed and i % 2 == 0
+            else (name, f"{value} {i:03} North Division Sector {100 + i} Delta")
             for i, (name, value) in enumerate(FACTS)
         ]
     if min(args.concurrency) < 1 or args.requests < max(args.concurrency):
@@ -168,6 +173,7 @@ def main():
         "model": model.name,
         "api": api,
         "long": args.long,
+        "mixed": args.mixed,
         "gpu_total_mib": total,
         "before_load_mib": used,
         "max_new_tokens": 24,
@@ -207,6 +213,10 @@ def main():
                 raise RuntimeError("Scheduler metrics missing")
             for c in args.concurrency:
                 level = measure(client, tokenizer, args.requests, c, facts)
+                if args.mixed:
+                    for parity, label in enumerate(("short", "extended")):
+                        rows = [r for r in level["rows"][parity::2] if "error" not in r]
+                        level[label + "_p95_ms"] = percentile([r["ms"] for r in rows], 95)
                 result["levels"].append(level)
                 print(model.name, {k: v for k, v in level.items() if k != "rows"}, flush=True)
                 result["metrics"] = [
