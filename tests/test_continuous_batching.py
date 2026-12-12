@@ -99,6 +99,31 @@ def test_eos_releases_slot_before_longer_row_finishes(qwen):
     assert "ws_inference_decode_iterations_total 5\n" in scheduler.metrics()
 
 
+def test_refill_respects_live_padded_budget(qwen):
+    qwen.model.generation_config.eos_token_id = [0, 2]
+    scheduler = InferenceScheduler(
+        qwen,
+        APIConfig(
+            continuous_batching=True,
+            batch_size=2,
+            batch_wait_ms=0,
+            batch_token_budget=10,
+        ),
+    )
+    with scheduler._condition:
+        # Two five-token reservations fit. A seven-token reservation must
+        # wait for the surviving blue row even after red emits EOS.
+        requests = [scheduler.submit(qwen, text, 4) for text in ("red", "blue", "green green green")]
+    for item in requests:
+        scheduler.wait(item)
+    assert [item.batch_size for item in requests] == [2, 2, 1]
+    assert "ws_inference_refilled_sequences_total 0\n" in scheduler.metrics()
+
+
 def test_sampling_does_not_silently_switch_to_greedy(qwen):
     qwen.temperature = 0.7
     assert not ContinuousDecoder.supported(qwen)
+    scheduler = InferenceScheduler(qwen, APIConfig(continuous_batching=True, batch_size=2))
+    scheduler.wait(scheduler.submit(qwen, "blue", 2))
+    assert "ws_inference_static_fallbacks_total 1\n" in scheduler.metrics()
+    assert "ws_inference_decode_iterations_total 0\n" in scheduler.metrics()

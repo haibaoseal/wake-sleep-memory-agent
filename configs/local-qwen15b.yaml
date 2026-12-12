@@ -21,6 +21,7 @@ sleep_worker:
     gradient_accumulation_steps: 1
     learning_rate: 0.0002
 api:
+  continuous_batching: true
   batch_size: 8
   batch_token_budget: 4096
   batch_wait_ms: 3

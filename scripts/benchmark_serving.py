@@ -132,6 +132,8 @@ def main():
         "--overload", action="store_true", help="Exercise admission, prompt rejection and recovery"
     )
     args = parser.parse_args()
+    if args.continuous and not args.batch_size:
+        parser.error("--continuous requires a positive --batch-size")
     if args.baseline and (args.overload or args.output.resolve() == args.baseline.resolve()):
         parser.error("Use a separate output and a successful profile with --baseline")
     baseline = json.loads(args.baseline.read_text(encoding="utf-8")) if args.baseline else None
@@ -213,10 +215,14 @@ def main():
                 raise RuntimeError("No CUDA allocation detected")
             if args.batch_size and "ws_inference_batches_total " not in metrics:
                 raise RuntimeError("Scheduler metrics missing")
-            if args.continuous and "ws_inference_decode_iterations_total 0" in metrics:
-                raise RuntimeError("Continuous decoder did not run on this checkpoint")
-            if args.continuous and not args.batch_size:
-                raise RuntimeError("Continuous mode requires a positive batch size")
+            if args.continuous:
+                counters = dict(
+                    line.split() for line in metrics.splitlines() if line.startswith("ws_inference_")
+                )
+                if not int(counters.get("ws_inference_decode_iterations_total", 0)) or int(
+                    counters.get("ws_inference_static_fallbacks_total", 0)
+                ):
+                    raise RuntimeError("Continuous decoder did not run on this checkpoint")
             for c in args.concurrency:
                 level = measure(client, tokenizer, args.requests, c, facts)
                 if args.mixed:
@@ -230,6 +236,16 @@ def main():
                     for line in client.get("/metrics").text.splitlines()
                     if line.startswith(("ws_inference_", "ws_gpu_"))
                 ]
+                if args.continuous:
+                    current = dict(
+                        line.split() for line in result["metrics"] if line.startswith("ws_inference_")
+                    )
+                    for key in ("refilled_sequences", "decode_iterations", "static_fallbacks"):
+                        metric = "ws_inference_" + key + "_total"
+                        level[key] = int(current[metric]) - int(counters[metric])
+                    counters = current
+                    if not level["decode_iterations"] or level["static_fallbacks"]:
+                        raise RuntimeError("Unsupported or inactive continuous decoding during measurement")
                 args.output.write_text(json.dumps(result, indent=2), encoding="utf-8")
                 if level["gpu_peak_mib"] > total - 1536:
                     raise RuntimeError("GPU headroom below 1.5 GiB, stopping load")
