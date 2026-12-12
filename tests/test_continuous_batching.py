@@ -140,11 +140,26 @@ def test_free_list_is_atomic_and_reuses_fragmented_blocks():
     with pytest.raises(MemoryError):
         pool.extend(b, 2)
     assert b.length == 1 and b.pages == [1]
+    with pytest.raises(RuntimeError):
+        PagePool(8, 2).extend(a, 1)
     pool.release(a)
     pool.extend(b, 4)
     assert b.pages == [1, 3, 2] and pool.reuses == 2
     pool.release(b)
     assert pool.used == 0 and len(set(pool.free)) == 4
+
+
+def test_local_paging_profiles_and_dense_override(monkeypatch):
+    from src.config import load_config
+
+    monkeypatch.delenv("WS_KV_PAGE_SIZE", raising=False)
+    monkeypatch.delenv("WS_PREFILL_CHUNK_TOKENS", raising=False)
+    for name, chunk in [("local-qwen", 512), ("local-qwen15b", 1024)]:
+        cfg = load_config(f"configs/{name}.yaml").api
+        assert cfg.kv_page_size == 16 and cfg.prefill_chunk_tokens == chunk
+    monkeypatch.setenv("WS_KV_PAGE_SIZE", "0")
+    monkeypatch.setenv("WS_PREFILL_CHUNK_TOKENS", "0")
+    assert not load_config("configs/local-qwen.yaml").api.kv_page_size
 
 
 def test_page_config_rejects_impossible_budgets():

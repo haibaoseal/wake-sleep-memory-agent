@@ -106,7 +106,7 @@ class InferenceScheduler:
         return item
 
     def _take_batch(self, active: list[_Pending]) -> list[_Pending]:
-        if not self._queue:
+        if not self._queue or len(active) >= self.config.batch_size:
             return []
         first = active[0] if active else self._queue[0]
         deadline = first.arrival + min(self.config.batch_wait_ms, self.config.queue_timeout_ms) / 1000

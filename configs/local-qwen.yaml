@@ -22,6 +22,8 @@ sleep_worker:
     learning_rate: 0.0002
 api:
   continuous_batching: true
+  kv_page_size: ${WS_KV_PAGE_SIZE:-16}
+  prefill_chunk_tokens: ${WS_PREFILL_CHUNK_TOKENS:-512}
   batch_size: 8
   batch_token_budget: 4096
   batch_wait_ms: 3

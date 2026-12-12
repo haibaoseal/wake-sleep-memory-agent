@@ -1,4 +1,4 @@
-"""Greedy Qwen2 decoding with a compact, left-padded KV cache per worker."""
+"""Greedy Qwen2 decoding with dense or paged KV storage per worker."""
 
 from __future__ import annotations
 
@@ -229,7 +229,7 @@ class ContinuousDecoder:
             group = [self.rows[i] for i in indices]
             if is_prefill:
                 span = (self.prefill_budget // len(group)) if self.prefill_budget else None
-                chunks = [r.prompt[r.table.length :][:span] for r in group]
+                chunks = [r.prompt[r.table.length : r.table.length + span if span else None] for r in group]
                 self.prefill_steps += 1
                 self.prefill_tokens += sum(map(len, chunks))
                 self.interleaved += int(bool(decode))

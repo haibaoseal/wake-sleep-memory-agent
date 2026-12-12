@@ -111,7 +111,8 @@ def compare_answers(baseline, run):
             raise ValueError("Comparison requires all requests to succeed")
         if any(a["expected"] != b["expected"] or a["version"] != b["version"] for a, b in pairs):
             raise ValueError("Input order or adapter changed")
-        level["changed_answers"] = sum(a["answer"] != b["answer"] for a, b in pairs)
+        level["changed_indices"] = [i for i, (a, b) in enumerate(pairs) if a["answer"] != b["answer"]]
+        level["changed_answers"] = len(level["changed_indices"])
         level["qps_ratio"] = round(level["qps"] / original["qps"], 3)
 
 
@@ -137,6 +138,12 @@ def main():
         "--overload", action="store_true", help="Exercise admission, prompt rejection and recovery"
     )
     args = parser.parse_args()
+    if args.context_words < 0 or args.prefill_chunk < 0:
+        parser.error("Context and prefill sizes must be nonnegative")
+    if args.page_size and (not args.continuous or not 1 <= args.page_size <= 256 or 4096 % args.page_size):
+        parser.error("--page-size requires --continuous and a divisor of 4096 from 1 to 256")
+    if args.prefill_chunk and not args.page_size:
+        parser.error("--prefill-chunk requires --page-size")
     if args.continuous and not args.batch_size:
         parser.error("--continuous requires a positive --batch-size")
     if args.baseline and (args.overload or args.output.resolve() == args.baseline.resolve()):

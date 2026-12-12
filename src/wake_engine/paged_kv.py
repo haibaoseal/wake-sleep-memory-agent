@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -39,8 +40,6 @@ class PagePool:
         # The extra zero slot is only used by masked padding during gathers.
         shape = (cfg.num_hidden_layers, 2, self.capacity * self.page_size + 1, cfg.num_key_value_heads, dim)
         if model.device.type == "cuda":
-            import math
-
             size = math.prod(shape) * torch.empty((), dtype=model.dtype).element_size()
             if torch.cuda.mem_get_info(model.device)[0] < size + 1536 * 1024**2:
                 raise MemoryError("Insufficient GPU headroom for KV pool")
@@ -48,6 +47,8 @@ class PagePool:
         self.storage[:, :, -1].zero_()
 
     def extend(self, table: BlockTable, count: int) -> None:
+        if table.pages and self._owners.get(table.pages[-1]) is not table:
+            raise RuntimeError("Foreign KV page")
         if count <= 0:
             raise ValueError("A KV append needs at least one token")
         needed = (table.length + count + self.page_size - 1) // self.page_size - len(table.pages)
@@ -110,7 +111,7 @@ class PagedStep:
         slots = page * pool.page_size + offsets % pool.page_size
         self.read = slots.masked_fill_(~visible, pool.capacity * pool.page_size).flatten()
         self.write = slots[:, self.past :].reshape(-1)
-        self.source = None
+        self.source: Any = None
         if len(valid_inputs) != self.batch * width:
             self.source = torch.tensor(valid_inputs, device=device)
             self.write = self.write.index_select(0, self.source)
