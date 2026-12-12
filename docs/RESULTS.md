@@ -248,3 +248,34 @@ Each row compares fixed microbatches → continuous decoding on the same 96 requ
 Continuous decoding admitted 1,132 of 1,152 requests while other sequences were live. Whole-device usage peaked at 4,961 MiB in samples taken about every 0.6 seconds. The workload used eight repeated retrieval prompts, greedy BF16 generation and at most 24 new tokens.
 
 The [paired measurements](../reports/perf/continuous_batching.json) include both runs, changed answers, queueing, GPU samples, worker counters and a separate overload check. The 0.5B Nimbus answer changed in opposite directions across runs. Neither path was deterministic for this input.
+
+## 18. Paged KV cache and chunked prefill
+
+Each run uses 64 HTTP requests per concurrency, greedy BF16 and a 24-token output cap. Every fourth prompt adds 1,024 repetitions of the word `context`. Dense and paged runs both use continuous batching. Numeric profiles set the total padded prefill budget per iteration. A repeat uses the selected budget on a fresh service.
+
+| Qwen2.5 | Profile | Clients | Req/s | Normal P95 ms | Long P95 ms | Long model TTFT P95 ms | Peak device MiB | Changed / 64 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Qwen2.5-0.5B-Instruct | dense | 8 | 9.71 | 1010 | 1204 | 59 | 2645 | — |
+| Qwen2.5-0.5B-Instruct | dense | 16 | 10.01 | 1739 | 1965 | 64 | 2645 | — |
+| Qwen2.5-0.5B-Instruct | paged only | 8 | 12.31 | 836 | 1204 | 161 | 2917 | 0 |
+| Qwen2.5-0.5B-Instruct | paged only | 16 | 12.17 | 1521 | 2043 | 146 | 2957 | 0 |
+| Qwen2.5-0.5B-Instruct | 512 | 8 | 11.40 | 905 | 1352 | 429 | 2621 | 0 |
+| Qwen2.5-0.5B-Instruct | 512 | 16 | 11.14 | 1626 | 2033 | 449 | 2621 | 0 |
+| Qwen2.5-0.5B-Instruct | 1024 | 8 | 12.91 | 756 | 1189 | 255 | 2663 | 2 |
+| Qwen2.5-0.5B-Instruct | 1024 | 16 | 14.18 | 1286 | 1754 | 154 | 2681 | 3 |
+| Qwen2.5-0.5B-Instruct | 512 repeat | 8 | 11.31 | 900 | 1344 | 437 | 2684 | 0 |
+| Qwen2.5-0.5B-Instruct | 512 repeat | 16 | 11.16 | 1644 | 2198 | 406 | 2659 | 0 |
+| Qwen2.5-1.5B-Instruct | dense | 8 | 8.65 | 1189 | 1261 | 193 | 4983 | — |
+| Qwen2.5-1.5B-Instruct | dense | 16 | 8.37 | 2156 | 2183 | 193 | 4983 | — |
+| Qwen2.5-1.5B-Instruct | paged only | 8 | 8.53 | 1518 | 1650 | 449 | 5367 | 0 |
+| Qwen2.5-1.5B-Instruct | paged only | 16 | 8.28 | 2604 | 2734 | 622 | 5805 | 0 |
+| Qwen2.5-1.5B-Instruct | 512 | 8 | 9.67 | 1100 | 1611 | 576 | 4983 | 0 |
+| Qwen2.5-1.5B-Instruct | 512 | 16 | 9.80 | 1940 | 2272 | 576 | 4983 | 0 |
+| Qwen2.5-1.5B-Instruct | 1024 | 8 | 10.40 | 1002 | 1367 | 388 | 5007 | 0 |
+| Qwen2.5-1.5B-Instruct | 1024 | 16 | 10.38 | 1777 | 2315 | 420 | 5001 | 0 |
+| Qwen2.5-1.5B-Instruct | 1024 repeat | 8 | 10.34 | 1026 | 1361 | 458 | 4911 | 0 |
+| Qwen2.5-1.5B-Instruct | 1024 repeat | 16 | 10.59 | 1755 | 2102 | 398 | 5023 | 0 |
+
+Selected profiles had 0 changed answers across 512 comparisons against the same dense baseline. The scheduler reused pages 14,208 times and interleaved decode and prefill in 457 iterations. Peak sampled device memory was 5,023 MiB. Device samples include other processes and can miss brief peaks.
+
+Normal and long P95 cover the complete HTTP response. Model TTFT excludes the admission queue. On 0.5B, the 1,024-token setting shortened five full Nimbus responses to `Violet 003`. Exact match counts alone missed the loss of information. The [run data](../reports/perf/paged_kv.json) includes these differences, allocator counters, PyTorch peak allocations and a separate 3,072-word overload test.

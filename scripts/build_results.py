@@ -502,6 +502,51 @@ def build_results_markdown() -> str:
             "",
         ])
 
+    paged = _load(ROOT / "reports/perf/paged_kv.json")
+    if paged:
+        lines.extend([
+            "## 18. Paged KV cache and chunked prefill",
+            "",
+            "Each run uses 64 HTTP requests per concurrency, greedy BF16 and a 24-token output cap. "
+            "Every fourth prompt adds 1,024 repetitions of the word `context`. "
+            "Dense and paged runs both use continuous batching. Numeric profiles set the total padded "
+            "prefill budget per iteration. A repeat uses the selected budget on a fresh service.",
+            "",
+            "| Qwen2.5 | Profile | Clients | Req/s | Normal P95 ms | Long P95 ms | Long model TTFT P95 ms | Peak device MiB | Changed / 64 |",
+            "|---|---|---:|---:|---:|---:|---:|---:|---:|",
+        ])
+        for run in paged["runs"]:
+            profile = run["profile"]
+            if profile == "repeat":
+                profile = f"{run['api']['prefill_chunk_tokens']} repeat"
+            for level in run["levels"]:
+                changed = level.get("changed_answers", "—")
+                lines.append(
+                    f"| {run['model']} | {profile} | {level['concurrency']} | {level['qps']:.2f} "
+                    f"| {level['normal_prompt_p95_ms']:.0f} | {level['long_prompt_p95_ms']:.0f} "
+                    f"| {level['long_prompt_ttft_p95_ms']:.0f} | {level['gpu_peak_mib']} | {changed} |"
+                )
+        selected = [run for run in paged["runs"] if run["selected"]]
+        levels = [level for run in selected for level in run["levels"]]
+        total = sum(level["requests"] for level in levels)
+        changes = sum(level["changed_answers"] for level in levels)
+        reuses = sum(level["kv_reuses"] for level in levels)
+        mixed = sum(level["interleaved_steps"] for level in levels)
+        peak = max(level["gpu_peak_mib"] for level in levels)
+        lines.extend([
+            "",
+            f"Selected profiles had {changes} changed answers across {total} comparisons against the same dense baseline. "
+            f"The scheduler reused pages {reuses:,} times and interleaved decode and prefill in {mixed} iterations. "
+            f"Peak sampled device memory was {peak:,} MiB. Device samples include other processes and can miss brief peaks.",
+            "",
+            "Normal and long P95 cover the complete HTTP response. Model TTFT excludes the admission queue. "
+            "On 0.5B, the 1,024-token setting shortened five full Nimbus responses to `Violet 003`. "
+            "Exact match counts alone missed the loss of information. "
+            "The [run data](../reports/perf/paged_kv.json) includes these differences, allocator counters, "
+            "PyTorch peak allocations and a separate 3,072-word overload test.",
+            "",
+        ])
+
     return "\n".join(lines).rstrip() + "\n"
 
 

@@ -85,11 +85,15 @@ curl http://127.0.0.1:8080/metrics
 
 ### 3. Single-GPU inference and concurrency
 
-The two local Qwen profiles enable **continuous batching** for greedy base-model inference on Transformers 4.49.x. One FIFO worker starts up to 8 compatible requests with a 3 ms initial wait. At each decode iteration it returns completed answers, compacts the remaining KV cache and admits waiting requests. New prompts get a separate prefill pass. Surviving requests keep their cached keys and values. The padded input plus reserved generation budget is 4,096 tokens.
+The two local Qwen profiles enable **continuous batching** for greedy base-model inference on Transformers 4.49.x. One FIFO worker starts up to 8 compatible requests with a 3 ms initial wait. At each decode iteration it returns completed answers, releases their KV pages and admits waiting requests. Live requests retain their KV pages. Decode runs before new prefill work in each iteration. The worker reserves capacity for the prompt and full output limit, rounded up to 16-token pages per request. A pool of 256 pages covers 4,096 tokens across the active batch.
 
-The worker requires the same backend and output limit for every live row. It falls back to fixed microbatches for PEFT adapters, sampling, unsupported model types or other Transformers versions. Each query retains its backend across bridge and fallback passes. Set `api.continuous_batching: false` to force fixed batches or `api.batch_size: 0` for serial generation. The implementation uses dense KV tensors and does not provide paged attention or chunked prefill.
+The worker requires the same backend and output limit for every live row. It falls back to fixed microbatches for PEFT adapters, sampling, unsupported model types or other Transformers versions. Each query retains its backend across bridge and fallback passes. Set both `WS_KV_PAGE_SIZE=0` and `WS_PREFILL_CHUNK_TOKENS=0` to restore dense continuous batching. With both zero, set `api.continuous_batching: false` to force fixed batches or `api.batch_size: 0` for serial generation.
 
-**Mixed-length HTTP results** — At 16 clients, continuous batching raised throughput over fixed microbatches by 15–17% on 0.5B and 10–12% on 1.5B across two runs. Short-response P95 improved in both. Extended responses can wait longer during refills. At 8 clients on 1.5B, overall P95 rose from 575 to 697 ms in the first run and fell from 843 to 716 ms in the second. [Both runs](docs/RESULTS.md#17-continuous-batching-under-mixed-output-lengths) cover 1,152 pairs. All 576 pairs on 1.5B matched. Two 0.5B pairs differed on the same question, in opposite directions.
+**Paged KV and chunked prefill** — [The page pool](src/wake_engine/paged_kv.py) assigns physical pages as each sequence grows and recycles them on completion. The worker releases the pool when the live group drains or fails. Transformers SDPA receives a temporary dense view of one layer at a time. This implementation has no fused paged-attention kernel. The prefill limit includes padding across all pending prompts per iteration. Set `WS_PREFILL_CHUNK_TOKENS=0` with paging enabled to measure unchunked prefill.
+
+On the [mixed prompt benchmark](docs/RESULTS.md#18-paged-kv-cache-and-chunked-prefill) at 16 clients, 0.5B with a 512-token budget reached 11.14–11.16 req/s versus 10.01 with dense KV. With a 1,024-token budget, 1.5B reached 10.38–10.59 versus 8.37. Both profiles improved normal-prompt P95. Long prompts took more model time to reach the first token. These are two runs per selected setting against one baseline, using eight repeated retrieval questions.
+
+**Earlier dense KV results with mixed output lengths** — At 16 clients, continuous batching raised throughput over fixed microbatches by 15–17% on 0.5B and 10–12% on 1.5B across two runs. Short-response P95 improved in both. Extended responses can wait longer during refills. At 8 clients on 1.5B, overall P95 rose from 575 to 697 ms in the first run and fell from 843 to 716 ms in the second. [Both runs](docs/RESULTS.md#17-continuous-batching-under-mixed-output-lengths) cover 1,152 pairs. All 576 pairs on 1.5B matched. Two 0.5B pairs differed on the same question, in opposite directions.
 
 **Limits and fixed-batch baseline**
 
@@ -115,6 +119,17 @@ $model = "F:/WakeSleep/models/Qwen2.5-1.5B-Instruct"
 python -m scripts.benchmark_serving --model $model --mixed --requests 96 --concurrency 8 16 32 --output outputs/fixed.json
 python -m scripts.benchmark_serving --model $model --mixed --requests 96 --concurrency 8 16 32 --continuous --baseline outputs/fixed.json --output outputs/continuous.json
 ```
+
+To reproduce the paged comparison, run the commands below for each model in a separate output directory. Use 512 for 0.5B and 1,024 for 1.5B. To measure paging alone, repeat the second command with a zero prefill budget.
+
+```powershell
+$model = "F:/WakeSleep/models/Qwen2.5-1.5B-Instruct"
+$load = @("--model", $model, "--continuous", "--mixed", "--context-words", "1024", "--requests", "64", "--concurrency", "8", "16")
+python -m scripts.benchmark_serving @load --output outputs/dense-kv.json
+python -m scripts.benchmark_serving @load --page-size 16 --prefill-chunk 1024 --baseline outputs/dense-kv.json --output outputs/paged-kv.json
+```
+
+Monitor `ws_inference_kv_pages_used`, `ws_inference_kv_pages_peak`, `ws_inference_kv_reuses_total`, `ws_inference_partial_chunks_total` and `ws_inference_interleaved_steps_total` on `/metrics`. Used pages should return to zero after the last request.
 
 ### 4. Docker & Reproducing Real-GPU Benchmarks
 
