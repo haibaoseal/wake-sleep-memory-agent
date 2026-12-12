@@ -122,6 +122,7 @@ class EvalGateConfig(BaseModel):
 
 
 class APIConfig(BaseModel):
+    continuous_batching: bool = False
     batch_size: int = Field(default=0, ge=0, le=32)
     batch_token_budget: int = Field(default=4096, ge=1)
     batch_wait_ms: float = Field(default=3.0, ge=0, le=100)

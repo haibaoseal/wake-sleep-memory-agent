@@ -13,6 +13,7 @@ from fastapi import HTTPException
 
 from src.config import APIConfig
 from src.wake_engine.agent import BaseInferenceBackend, HuggingFaceLoRABackend
+from src.wake_engine.continuous import ContinuousDecoder
 
 Generation = tuple[str, float, float]
 
@@ -43,6 +44,7 @@ class InferenceScheduler:
         self._inflight = 0
         self._batches = self._scheduled = self._rejected = self._expired = self._failed = 0
         self._wait_ms = 0.0
+        self._iterations = self._refills = self._active = self._fallbacks = 0
 
     def admit(self) -> None:
         with self._condition:
@@ -58,6 +60,10 @@ class InferenceScheduler:
     def metrics(self) -> str:
         with self._condition:
             return (
+                f"ws_inference_decode_iterations_total {self._iterations}\n"
+                f"ws_inference_refilled_sequences_total {self._refills}\n"
+                f"ws_inference_continuous_active {self._active}\n"
+                f"ws_inference_static_fallbacks_total {self._fallbacks}\n"
                 f"ws_inference_inflight {self._inflight}\n"
                 f"ws_inference_queued {len(self._queue)}\n"
                 f"ws_inference_batches_total {self._batches}\n"
@@ -87,15 +93,17 @@ class InferenceScheduler:
             self._condition.notify()
         return item
 
-    def _take_batch(self) -> list[_Pending]:
-        first = self._queue[0]
+    def _take_batch(self, active: list[_Pending]) -> list[_Pending]:
+        if not self._queue:
+            return []
+        first = active[0] if active else self._queue[0]
         deadline = first.arrival + min(self.config.batch_wait_ms, self.config.queue_timeout_ms) / 1000
         batch: list[_Pending] = []
-        longest = 0
-        while len(batch) < self.config.batch_size:
+        longest = max((len(q.tokens) + q.limit for q in active), default=0)
+        while len(batch) + len(active) < self.config.batch_size:
             if not self._queue:
                 # With no other HTTP request in flight, waiting only adds latency.
-                if len(batch) >= self._inflight:
+                if active or len(batch) >= self._inflight:
                     break
                 remaining = deadline - time.perf_counter()
                 if remaining <= 0:
@@ -103,11 +111,11 @@ class InferenceScheduler:
                 self._condition.wait(remaining)
                 continue
             item = self._queue[0]
-            longest = max(longest, len(item.tokens))
+            longest = max(longest, len(item.tokens) + item.limit)
             if (
                 item.backend is not first.backend
                 or item.limit != first.limit
-                or (longest + item.limit) * (len(batch) + 1) > self.config.batch_token_budget
+                or longest * (len(batch) + len(active) + 1) > self.config.batch_token_budget
             ):
                 break
             batch.append(self._queue.popleft())
@@ -124,7 +132,35 @@ class InferenceScheduler:
                 item.result.set_exception(self._timeout())
             else:
                 ready.append(item)
+        if ready:
+            self._batches += 1
+            self._scheduled += len(ready)
+            if active:
+                self._refills += len(ready)
+            for item in ready:
+                item.batch_size = len(ready) + len(active)
+                item.wait_ms = (now - item.arrival) * 1000
+                self._wait_ms += item.wait_ms
         return ready
+
+    def _continuous(self, batch: list[_Pending]) -> None:
+        # Keep the list in sync with the decoder. If a step fails the caller
+        # releases only the still-live futures, including any new arrivals.
+        decoder = ContinuousDecoder(batch[0].backend)
+        new = batch.copy()
+        while batch:
+            with self._condition:
+                self._active = len(batch)
+                self._iterations += 1
+            done = decoder.step([(q.tokens, q.limit) for q in new])
+            for i in sorted(done, reverse=True):
+                batch.pop(i).result.set_result(done[i])
+            with self._condition:
+                self._active = len(batch)
+                if not batch:
+                    return
+                new = self._take_batch(batch)
+                batch.extend(new)
 
     def _run(self) -> None:
         while True:
@@ -132,29 +168,32 @@ class InferenceScheduler:
                 if not self._queue and not self._condition.wait_for(lambda: bool(self._queue), timeout=2):
                     self._worker = None
                     return
-                batch = self._take_batch()
+                batch = self._take_batch([])
                 if not batch:
                     continue
-                self._batches += 1
-                self._scheduled += len(batch)
-                for item in batch:
-                    item.batch_size = len(batch)
-                    item.wait_ms = (time.perf_counter() - item.arrival) * 1000
-                    self._wait_ms += item.wait_ms
-            try:
-                outputs = batch[0].backend.generate_online([q.tokens for q in batch], batch[0].limit)
-                if len(outputs) != len(batch):
-                    raise RuntimeError("Incomplete inference batch")
-            except Exception as exc:
+            self._dispatch(batch)
+            del batch
+
+    def _dispatch(self, batch: list[_Pending]) -> None:
+        try:
+            if self.config.continuous_batching:
+                if ContinuousDecoder.supported(batch[0].backend):
+                    self._continuous(batch)
+                    return
                 with self._condition:
-                    self._failed += 1
-                for item in batch:
-                    item.result.set_exception(exc)
-            else:
-                for item, output in zip(batch, outputs):
-                    item.result.set_result(output)
-            # Avoid pinning a retired model in the idle worker.
-            del batch, item
+                    self._fallbacks += 1
+            outputs = batch[0].backend.generate_online([q.tokens for q in batch], batch[0].limit)
+            if len(outputs) != len(batch):
+                raise RuntimeError("Incomplete inference batch")
+        except Exception as exc:
+            with self._condition:
+                self._active = 0
+                self._failed += 1
+            for item in batch:
+                item.result.set_exception(exc.with_traceback(None))
+        else:
+            for item, output in zip(batch, outputs, strict=True):
+                item.result.set_result(output)
 
     @staticmethod
     def _timeout() -> HTTPException:

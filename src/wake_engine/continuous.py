@@ -1,0 +1,185 @@
+"""Greedy Qwen2 decoding with a compact, left-padded KV cache per worker."""
+
+from __future__ import annotations
+
+import math
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+from src.wake_engine.agent import HuggingFaceLoRABackend
+
+
+@dataclass
+class _Sequence:
+    prompt: list[int]
+    limit: int
+    output: list[int] = field(default_factory=list)
+    logprob: float = 0.0
+    ttft_ms: float = 0.0
+
+    @property
+    def length(self) -> int:
+        return len(self.prompt) + len(self.output)
+
+
+def _compact(groups: list[tuple[Any, list[int], int]], width: int) -> Any:
+    """Keep surviving rows, aligning each layer's newest KV at the right edge."""
+    import torch
+    from transformers import DynamicCache
+
+    parts = []
+    for cache, keep, count in groups:
+        if not keep:
+            continue
+        if len(keep) != count:
+            index = torch.tensor(keep, device=cache[0][0].device)
+            cache.batch_select_indices(index)
+        parts.append(cache)
+    if not parts:
+        return None
+    if len(parts) == 1 and parts[0].get_seq_length() == width:
+        return parts[0]
+
+    merged = DynamicCache()
+    for layer in range(len(parts[0])):
+        tensors = []
+        for kind in (0, 1):
+            rows = []
+            for part in parts:
+                t = part[layer][kind]
+                if t.size(-2) < width:
+                    t = torch.nn.functional.pad(t, (0, 0, width - t.size(-2), 0))
+                rows.append(t[..., -width:, :])
+            tensors.append(torch.cat(rows, dim=0) if len(rows) > 1 else rows[0])
+        merged.update(tensors[0], tensors[1], layer)
+    return merged
+
+
+class ContinuousDecoder:
+    """One iteration advances every live row and prefills only new arrivals."""
+
+    def __init__(self, backend: HuggingFaceLoRABackend) -> None:
+        self.backend = backend
+        self.rows: list[_Sequence] = []
+        self.cache: Any = None
+        cfg = backend.model.generation_config
+        eos = cfg.eos_token_id
+        self.eos = set(eos if isinstance(eos, list) else [eos])
+        self.pad = backend.tokenizer.pad_token_id
+        self.penalty = cfg.repetition_penalty or 1.0
+
+    @staticmethod
+    def supported(backend: HuggingFaceLoRABackend) -> bool:
+        # A manually driven forward loop cannot safely approximate arbitrary
+        # generate() processors, sampling, or mutations of a shared PEFT slot.
+        import transformers
+
+        cfg = backend.model.generation_config
+        return (
+            backend.model.config.model_type == "qwen2"
+            and transformers.__version__.startswith("4.49.")
+            and not backend._peft_loaded
+            and backend._shared_holder is None
+            and backend.temperature == 0
+            and backend.tokenizer.pad_token_id is not None
+            and cfg.num_beams == 1
+            and not cfg.no_repeat_ngram_size
+            and not cfg.bad_words_ids
+            and not cfg.min_length
+            and not cfg.min_new_tokens
+            and not cfg.forced_eos_token_id
+            and not cfg.forced_bos_token_id
+        )
+
+    def _forward(self, rows: list[_Sequence], cache: Any) -> tuple[Any, Any]:
+        import torch
+        from transformers import DynamicCache
+
+        model = self.backend.model
+        width = max(r.length for r in rows)
+        lengths = torch.tensor([r.length for r in rows], device=model.device)
+        mask = torch.arange(width, device=model.device)[None, :] >= width - lengths[:, None]
+        if cache is None:
+            cache = DynamicCache()
+            ids = [[self.pad] * (width - r.length) + r.prompt for r in rows]
+            positions = mask.long().cumsum(-1).sub_(1).masked_fill_(~mask, 1)
+        else:
+            ids = [[r.output[-1]] for r in rows]
+            positions = lengths[:, None] - 1
+        output = model(
+            input_ids=torch.tensor(ids, device=model.device),
+            attention_mask=mask.long(),
+            position_ids=positions,
+            past_key_values=cache,
+            use_cache=True,
+            logits_to_keep=1,
+            return_dict=True,
+        )
+        return output.logits[:, -1].float(), output.past_key_values
+
+    def step(self, arrivals: list[tuple[list[int], int]]) -> dict[int, tuple[str, float, float]]:
+        import torch
+
+        try:
+            with self.backend._model_lock, torch.inference_mode():
+                device = self.backend.model.device
+                if device.type == "cuda" and torch.cuda.mem_get_info(device)[0] < 1536 * 1024**2:
+                    raise MemoryError("Insufficient GPU headroom for continuous inference")
+                return self._advance(arrivals)
+        except torch.cuda.OutOfMemoryError:
+            pass
+        self.cache = None
+        torch.cuda.empty_cache()
+        raise MemoryError("CUDA allocation failed in continuous decoding")
+
+    def _advance(self, arrivals: list[tuple[list[int], int]]) -> dict[int, tuple[str, float, float]]:
+        import torch
+        from transformers import RepetitionPenaltyLogitsProcessor
+
+        started = time.perf_counter()
+        new = [_Sequence(prompt, limit) for prompt, limit in arrivals]
+        logits, groups = [], []
+        rows = self.rows + new
+        for group, cache in ((self.rows, self.cache), (new, None)):
+            if group:
+                scores, kv = self._forward(group, cache)
+                logits.append(scores)
+                groups.append((kv, len(group)))
+        scores = torch.cat(logits) if len(logits) > 1 else logits[0]
+        if self.penalty != 1.0:
+            width = max(r.length for r in rows)
+            history = [[self.pad] * (width - r.length) + r.prompt + r.output for r in rows]
+            ids = torch.tensor(history, device=scores.device)
+            scores = RepetitionPenaltyLogitsProcessor(self.penalty)(ids, scores)
+        tokens = scores.argmax(dim=1, keepdim=True)
+        logprobs = scores.log_softmax(dim=1).gather(1, tokens)
+        chosen = torch.cat((tokens.float(), logprobs), dim=1).tolist()
+        elapsed = (time.perf_counter() - started) * 1000
+
+        finished = {}
+        for i, (row, (token, lp)) in enumerate(zip(rows, chosen, strict=True)):
+            if not row.output:
+                row.ttft_ms = elapsed
+            if int(token) not in self.eos:
+                row.output.append(int(token))
+                row.logprob += lp
+                if len(row.output) < row.limit:
+                    continue
+            text = self.backend.tokenizer.decode(row.output, skip_special_tokens=True).strip()
+            score = math.exp(row.logprob / len(row.output)) if row.output else 0.35
+            if not text or text.lower() in {"unknown", "n/a"}:
+                score = 0.25
+            finished[i] = (text, round(score, 4), row.ttft_ms)
+
+        self.rows = [row for i, row in enumerate(rows) if i not in finished]
+        # The output token from this step enters KV on the next iteration.
+        width = max((row.length - 1 for row in self.rows), default=0)
+        offset = 0
+        parts = []
+        for kv, count in groups:
+            keep = [j for j in range(count) if offset + j not in finished]
+            parts.append((kv, keep, count))
+            offset += count
+        self.cache = _compact(parts, width)
+        return finished

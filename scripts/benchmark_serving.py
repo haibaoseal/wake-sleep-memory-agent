@@ -122,6 +122,7 @@ def main():
     parser.add_argument("--concurrency", type=int, nargs="+", default=[1, 4, 8, 16, 32])
     parser.add_argument("--requests", type=int, default=64)
     parser.add_argument("--batch-size", type=int, default=8, help="0 uses the original serial path")
+    parser.add_argument("--continuous", action="store_true", help="Use token-level continuous batching")
     parser.add_argument("--capacity", type=int, default=32)
     parser.add_argument("--mixed", action="store_true", help="Alternate short and extended call signs")
     parser.add_argument(
@@ -153,6 +154,7 @@ def main():
         raise RuntimeError("Less than 6 GiB free before loading the model")
     api = {
         "batch_size": args.batch_size,
+        "continuous_batching": args.continuous,
         "max_inflight": args.capacity,
         "batch_token_budget": 4096,
         "batch_wait_ms": 3,
@@ -211,6 +213,10 @@ def main():
                 raise RuntimeError("No CUDA allocation detected")
             if args.batch_size and "ws_inference_batches_total " not in metrics:
                 raise RuntimeError("Scheduler metrics missing")
+            if args.continuous and "ws_inference_decode_iterations_total 0" in metrics:
+                raise RuntimeError("Continuous decoder did not run on this checkpoint")
+            if args.continuous and not args.batch_size:
+                raise RuntimeError("Continuous mode requires a positive batch size")
             for c in args.concurrency:
                 level = measure(client, tokenizer, args.requests, c, facts)
                 if args.mixed:
