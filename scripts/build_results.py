@@ -462,6 +462,46 @@ def build_results_markdown() -> str:
         lines.append("See [the run summary](../reports/perf/serving_concurrency.json) for token rates, queue times, batch sizes and the separate overload test.")
         lines.append("")
 
+    continuous = _load(ROOT / "reports/perf/continuous_batching.json")
+    if continuous:
+        lines.extend([
+            "## 17. Continuous batching under mixed output lengths",
+            "",
+            "Each row compares fixed microbatches → continuous decoding on the same 96 requests. "
+            "Both use up to eight sequences and 4,096 padded tokens. Each run starts a fresh service. "
+            "Short and extended call signs alternate in submission order. Latencies cover the full HTTP response.",
+            "",
+            "| Run | Qwen2.5 | Clients | Req/s | Short P95 ms | Extended P95 ms | All P95 ms | Changed / 96 |",
+            "|---:|---|---:|---:|---:|---:|---:|---:|",
+        ])
+        for pair in continuous["pairs"]:
+            for x, y in zip(pair["fixed"]["levels"], pair["continuous"]["levels"], strict=True):
+                lines.append(
+                    f"| {pair['run']} | {pair['model']} | {x['concurrency']} | {x['qps']:.2f} → {y['qps']:.2f} "
+                    f"| {x['short_p95_ms']:.0f} → {y['short_p95_ms']:.0f} "
+                    f"| {x['extended_p95_ms']:.0f} → {y['extended_p95_ms']:.0f} "
+                    f"| {x['http_ms']['p95']:.0f} → {y['http_ms']['p95']:.0f} | {y['changed_answers']} |"
+                )
+        runs = [pair["continuous"] for pair in continuous["pairs"]]
+        levels = [level for run in runs for level in run["levels"]]
+        requests = sum(level["requests"] for level in levels)
+        peak = max(level["gpu_peak_mib"] for level in levels)
+        refills = sum(
+            int(line.split()[1]) for run in runs for line in run["metrics"]
+            if line.startswith("ws_inference_refilled_sequences_total ")
+        )
+        lines.extend([
+            "",
+            f"Continuous decoding admitted {refills:,} of {requests:,} requests while other sequences were live. "
+            f"Whole-device usage peaked at {peak:,} MiB in samples taken about every 0.6 seconds. "
+            "The workload used eight repeated retrieval prompts, greedy BF16 generation and at most 24 new tokens.",
+            "",
+            "The [paired measurements](../reports/perf/continuous_batching.json) include both runs, "
+            "changed answers, queueing, GPU samples, worker counters and a separate overload check. "
+            "The 0.5B Nimbus answer changed in opposite directions across runs. Neither path was deterministic for this input.",
+            "",
+        ])
+
     return "\n".join(lines).rstrip() + "\n"
 
 

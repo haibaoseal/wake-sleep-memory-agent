@@ -225,3 +225,26 @@ Each pair uses the same eight retrieval questions on one RTX 4080 Laptop GPU. Lo
 | Qwen2.5-1.5B-Instruct | longer | 32 | 96 | 2.58 → 14.18 | 12423 → 2557 | 0 | 4889 |
 
 See [the run summary](../reports/perf/serving_concurrency.json) for token rates, queue times, batch sizes and the separate overload test.
+
+## 17. Continuous batching under mixed output lengths
+
+Each row compares fixed microbatches → continuous decoding on the same 96 requests. Both use up to eight sequences and 4,096 padded tokens. Each run starts a fresh service. Short and extended call signs alternate in submission order. Latencies cover the full HTTP response.
+
+| Run | Qwen2.5 | Clients | Req/s | Short P95 ms | Extended P95 ms | All P95 ms | Changed / 96 |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 1 | Qwen2.5-0.5B-Instruct | 8 | 12.38 → 22.92 | 685 → 265 | 685 → 627 | 685 → 624 | 1 |
+| 1 | Qwen2.5-0.5B-Instruct | 16 | 21.06 → 24.60 | 1017 → 590 | 1015 → 946 | 1016 → 927 | 0 |
+| 1 | Qwen2.5-0.5B-Instruct | 32 | 20.91 → 24.71 | 1788 → 1227 | 1791 → 1579 | 1791 → 1538 | 0 |
+| 1 | Qwen2.5-1.5B-Instruct | 8 | 14.65 → 17.49 | 575 → 288 | 576 → 700 | 575 → 697 | 0 |
+| 1 | Qwen2.5-1.5B-Instruct | 16 | 15.83 → 17.50 | 985 → 748 | 1353 → 1243 | 1350 → 1234 | 0 |
+| 1 | Qwen2.5-1.5B-Instruct | 32 | 16.36 → 18.28 | 2051 → 1593 | 2049 → 2085 | 2051 → 2061 | 0 |
+| 2 | Qwen2.5-0.5B-Instruct | 8 | 11.93 → 22.15 | 718 → 278 | 718 → 646 | 718 → 644 | 1 |
+| 2 | Qwen2.5-0.5B-Instruct | 16 | 21.62 → 24.87 | 831 → 567 | 833 → 930 | 833 → 903 | 0 |
+| 2 | Qwen2.5-0.5B-Instruct | 32 | 21.45 → 24.27 | 1633 → 1226 | 1446 → 1535 | 1633 → 1522 | 0 |
+| 2 | Qwen2.5-1.5B-Instruct | 8 | 9.80 → 17.47 | 843 → 301 | 844 → 736 | 843 → 716 | 0 |
+| 2 | Qwen2.5-1.5B-Instruct | 16 | 15.82 → 17.72 | 975 → 746 | 1364 → 1239 | 1364 → 1205 | 0 |
+| 2 | Qwen2.5-1.5B-Instruct | 32 | 15.61 → 17.71 | 2295 → 1587 | 2294 → 2095 | 2295 → 2086 | 0 |
+
+Continuous decoding admitted 1,132 of 1,152 requests while other sequences were live. Whole-device usage peaked at 4,961 MiB in samples taken about every 0.6 seconds. The workload used eight repeated retrieval prompts, greedy BF16 generation and at most 24 new tokens.
+
+The [paired measurements](../reports/perf/continuous_batching.json) include both runs, changed answers, queueing, GPU samples, worker counters and a separate overload check. The 0.5B Nimbus answer changed in opposite directions across runs. Neither path was deterministic for this input.

@@ -85,11 +85,17 @@ curl http://127.0.0.1:8080/metrics
 
 ### 3. Single-GPU inference and concurrency
 
-Both local Qwen profiles enable a single FIFO worker for the HF query path. It batches up to 8 generations with the same backend instance and output limit, waits up to 3 ms for peers and caps padded input plus reserved output at 4,096 tokens per batch. Each query keeps its adapter across bridge and fallback passes. Set `api.batch_size: 0` to restore serial generation.
+The two local Qwen profiles enable **continuous batching** for greedy base-model inference on Transformers 4.49.x. One FIFO worker starts up to 8 compatible requests with a 3 ms initial wait. At each decode iteration it returns completed answers, compacts the remaining KV cache and admits waiting requests. New prompts get a separate prefill pass. Surviving requests keep their cached keys and values. The padded input plus reserved generation budget is 4,096 tokens.
 
-- Up to 32 requests can be in flight. Saturation returns 429, an oversized prompt returns 413, and a 10 s queue timeout or insufficient GPU memory returns 503. The worker checks for 1.5 GiB of free CUDA memory before generation. Running batches finish together.
-- Responses include cumulative `queue_ms` and final `batch_size`. Model TTFT excludes queueing. Use client HTTP latency for end-to-end comparisons and `/metrics` for `ws_inference_*` counters and peak PyTorch allocations.
-- At 32 clients, short-answer throughput went from 13.13 to 46.67 req/s (0.5B) and 10.66 to 32.38 req/s (1.5B). Start with **16 clients** on this laptop. For longer 1.5B answers, 16 and 32 clients reached 14.16 and 14.18 req/s, while HTTP P95 rose from 1.49 to 2.56 s.
+The worker requires the same backend and output limit for every live row. It falls back to fixed microbatches for PEFT adapters, sampling, unsupported model types or other Transformers versions. Each query retains its backend across bridge and fallback passes. Set `api.continuous_batching: false` to force fixed batches or `api.batch_size: 0` for serial generation. The implementation uses dense KV tensors and does not provide paged attention or chunked prefill.
+
+**Mixed-length HTTP results** — At 16 clients, continuous batching raised throughput over fixed microbatches by 15–17% on 0.5B and 10–12% on 1.5B across two runs. Short-response P95 improved in both. Extended responses can wait longer during refills. At 8 clients on 1.5B, overall P95 rose from 575 to 697 ms in the first run and fell from 843 to 716 ms in the second. [Both runs](docs/RESULTS.md#17-continuous-batching-under-mixed-output-lengths) cover 1,152 pairs. All 576 pairs on 1.5B matched. Two 0.5B pairs differed on the same question, in opposite directions.
+
+**Limits and fixed-batch baseline**
+
+- Up to 32 requests can be in flight. Saturation returns 429, an oversized prompt returns 413, and a 10 s queue timeout or insufficient GPU memory returns 503. The worker checks for 1.5 GiB of free CUDA memory before each continuous iteration or fixed batch. Fixed batches return together.
+- Responses include cumulative `queue_ms` and `batch_size` at admission to the final generation pass. Model TTFT excludes queueing. Use client HTTP latency for end-to-end comparisons and `/metrics` for `ws_inference_*` counters and peak PyTorch allocations.
+- At 32 clients, switching from serial generation to fixed batches took short-answer throughput from 13.13 to 46.67 req/s (0.5B) and 10.66 to 32.38 req/s (1.5B). Start with **16 clients** on this laptop. For longer 1.5B answers, 16 and 32 clients reached 14.16 and 14.18 req/s, while HTTP P95 rose from 1.49 to 2.56 s.
 - [Full results](docs/RESULTS.md#16-local-http-inference-under-concurrency) cover one run per setting on eight repeated retrieval prompts, greedy decoding, up to 24 new tokens and in-memory storage. All 832 paired outputs matched between paths. The 0.5B short-answer run matched the expected string on 56/64 requests at each level. These figures measure local serving performance.
 
 Run each checkpoint separately with CUDA and the service, train and dev extras installed. The harness starts a loopback service with isolated state and writes per-request data. Replace the path for the 0.5B comparison.
@@ -100,6 +106,14 @@ python -m scripts.benchmark_serving --model $model --batch-size 0 --output outpu
 python -m scripts.benchmark_serving --model $model --batch-size 8 --baseline outputs/serial.json --output outputs/batched.json
 # For longer answers append --long --requests 96 --concurrency 16 32 to both commands.
 python -m scripts.benchmark_serving --model F:/WakeSleep/models/Qwen2.5-0.5B-Instruct --batch-size 8 --capacity 8 --long --concurrency 32 --overload --output outputs/overload.json
+```
+
+For the continuous comparison, install `transformers==4.49.0` in the CUDA environment. Run one model at a time. The harness checks for CUDA allocation and rejects silent fallback. The Prometheus counters `ws_inference_refilled_sequences_total` and `ws_inference_decode_iterations_total` separate mid-generation admissions from decode iterations.
+
+```powershell
+$model = "F:/WakeSleep/models/Qwen2.5-1.5B-Instruct"
+python -m scripts.benchmark_serving --model $model --mixed --requests 96 --concurrency 8 16 32 --output outputs/fixed.json
+python -m scripts.benchmark_serving --model $model --mixed --requests 96 --concurrency 8 16 32 --continuous --baseline outputs/fixed.json --output outputs/continuous.json
 ```
 
 ### 4. Docker & Reproducing Real-GPU Benchmarks
