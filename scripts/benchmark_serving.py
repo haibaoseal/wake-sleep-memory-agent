@@ -31,6 +31,33 @@ FACTS = [
 ]
 
 
+SHARED_HANDBOOK_SENTENCES = [
+    "Section 1: Verify every relay station call sign against the active episodic memory register before answering.",
+    "Section 2: Deprecated call signs must never be reported when a newer authoritative override exists in memory.",
+    "Section 3: Respond concisely with the exact call sign string without adding speculative commentary or notes.",
+    "Section 4: Regional dispatch centers synchronize active state tables every cycle under monotonic generation locks.",
+    "Section 5: Audit trails record each state mutation using deterministic SHA-256 hash chaining ordered by sequence id.",
+    "Section 6: Read-only telemetry queries operate under bounded concurrency with explicit backpressure and queue deadlines.",
+    "Section 7: Shared prompt prefixes remain immutable once indexed into the physical KV page pool across requests.",
+    "Section 8: Operators monitor TTFT, end-to-end tail latency, KV page occupancy, and prefix hit rates on Prometheus.",
+]
+
+
+def build_shared_system_prompt(target_words: int) -> str:
+    """Build a realistic varied multi-sentence system prompt of approximately ``target_words`` words."""
+    if target_words <= 0:
+        return ""
+    parts = ["Operations Handbook (Shared System Context):"]
+    words = len(parts[0].split())
+    idx = 0
+    while words < target_words:
+        clause = f"[Clause {idx + 1}] {SHARED_HANDBOOK_SENTENCES[idx % len(SHARED_HANDBOOK_SENTENCES)]}"
+        parts.append(clause)
+        words += len(clause.split())
+        idx += 1
+    return " ".join(parts)
+
+
 def percentile(values, p):
     if not values:
         return None
@@ -100,7 +127,7 @@ def measure(client, tokenizer, count, concurrency, facts, context_words=0):
 
 def compare_answers(baseline, run):
     """Pair by submission order, even when responses finish out of order."""
-    for key in ("model", "max_new_tokens", "long", "mixed", "context_words"):
+    for key in ("model", "max_new_tokens", "long", "mixed", "context_words", "shared_prefix_words"):
         if baseline.get(key, False) != run.get(key, False):
             raise ValueError(f"Unmatched load profiles for {key}")
     by_level = {level["concurrency"]: level for level in baseline["levels"]}
@@ -127,8 +154,21 @@ def main():
     parser.add_argument("--batch-size", type=int, default=8, help="0 uses the original serial path")
     parser.add_argument("--continuous", action="store_true", help="Use token-level continuous batching")
     parser.add_argument("--context-words", type=int, default=0, help="Extend every fourth prompt")
+    parser.add_argument(
+        "--shared-prefix-words",
+        type=int,
+        default=0,
+        help="Prepend a shared prefix to every prompt to measure Automatic Prefix Caching",
+    )
     parser.add_argument("--page-size", type=int, default=0)
     parser.add_argument("--prefill-chunk", type=int, default=0)
+    parser.add_argument(
+        "--paged-backend",
+        choices=("auto", "triton", "gather"),
+        default="auto",
+        help="Paged attention backend (Triton fused kernels vs PyTorch gather baseline)",
+    )
+    parser.add_argument("--prefix-caching", action="store_true", help="Enable block-level prefix caching")
     parser.add_argument("--capacity", type=int, default=32)
     parser.add_argument("--mixed", action="store_true", help="Alternate short and extended call signs")
     parser.add_argument(
@@ -138,12 +178,14 @@ def main():
         "--overload", action="store_true", help="Exercise admission, prompt rejection and recovery"
     )
     args = parser.parse_args()
-    if args.context_words < 0 or args.prefill_chunk < 0:
-        parser.error("Context and prefill sizes must be nonnegative")
+    if args.context_words < 0 or args.shared_prefix_words < 0 or args.prefill_chunk < 0:
+        parser.error("Context, shared prefix, and prefill sizes must be nonnegative")
     if args.page_size and (not args.continuous or not 1 <= args.page_size <= 256 or 4096 % args.page_size):
         parser.error("--page-size requires --continuous and a divisor of 4096 from 1 to 256")
     if args.prefill_chunk and not args.page_size:
         parser.error("--prefill-chunk requires --page-size")
+    if args.prefix_caching and not args.page_size:
+        parser.error("--prefix-caching requires --page-size")
     if args.continuous and not args.batch_size:
         parser.error("--continuous requires a positive --batch-size")
     if args.baseline and (args.overload or args.output.resolve() == args.baseline.resolve()):
@@ -171,6 +213,9 @@ def main():
         "continuous_batching": args.continuous,
         "kv_page_size": args.page_size,
         "prefill_chunk_tokens": args.prefill_chunk,
+        "paged_attention_backend": args.paged_backend,
+        "prefix_caching": args.prefix_caching,
+        "system_prompt": build_shared_system_prompt(args.shared_prefix_words),
         "max_inflight": args.capacity,
         "batch_token_budget": 4096,
         "batch_wait_ms": 3,
@@ -193,6 +238,7 @@ def main():
         "long": args.long,
         "mixed": args.mixed,
         "context_words": args.context_words,
+        "shared_prefix_words": args.shared_prefix_words,
         "gpu_total_mib": total,
         "before_load_mib": used,
         "max_new_tokens": 24,
@@ -271,6 +317,12 @@ def main():
                         for key in (
                             "kv_allocations",
                             "kv_reuses",
+                            "prefix_queries",
+                            "prefix_hits",
+                            "prefix_cached_tokens",
+                            "prefix_evictions",
+                            "triton_decode_calls",
+                            "triton_prefill_calls",
                             "prefill_steps",
                             "partial_chunks",
                             "interleaved_steps",
@@ -278,8 +330,15 @@ def main():
                         ):
                             metric = "ws_inference_" + key + "_total"
                             level[key] = int(current[metric]) - int(counters[metric])
-                        if not level["kv_allocations"] or int(current["ws_inference_kv_pages_used"]):
-                            raise RuntimeError("KV paging inactive or leaked pages")
+                        if int(current["ws_inference_kv_pages_used"]):
+                            raise RuntimeError("KV paging leaked active pages")
+                        if not args.prefix_caching and not level["kv_allocations"]:
+                            raise RuntimeError("KV paging inactive")
+                        if (
+                            args.paged_backend == "triton"
+                            and not (level["triton_decode_calls"] + level["triton_prefill_calls"])
+                        ):
+                            raise RuntimeError("Triton paged attention backend did not execute")
                         if (
                             args.prefill_chunk
                             and int(current["ws_inference_prefill_padded_peak"]) > args.prefill_chunk

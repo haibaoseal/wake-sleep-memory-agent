@@ -547,6 +547,76 @@ def build_results_markdown() -> str:
             "",
         ])
 
+    triton_kernel = _load(ROOT / "reports/perf/triton_paged_kernel.json")
+    if triton_kernel:
+        lines.extend([
+            "## 19. Triton GQA-Grouped PagedAttention Decode Micro-Benchmark (Cold L2)",
+            "",
+            f"Source: `reports/perf/triton_paged_kernel.json` · GPU: `{triton_kernel['gpu']}` "
+            f"(`{triton_kernel['compute_capability']}`, `{triton_kernel['dtype']}`, `page_size={triton_kernel['page_size']}`) · "
+            f"Explicit `{triton_kernel.get('l2_flush_mib', 96)} MiB` L2 flush before every timed iteration "
+            f"(Triton `{triton_kernel['triton_version']}`, PyTorch `{triton_kernel['torch_version']}`).",
+            "",
+            "| Profile | Batch | Seq Len | Splits | Gather+SDPA P50 (µs) | Per-Head Triton (µs) | GQA-TC Triton P50 (µs) | Speedup vs Gather | Cold-L2 BW (GB/s) | Extra VRAM Gather → Triton (MiB) | Max BF16 Err |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|",
+        ])
+        for r in triton_kernel["results"]:
+            lines.append(
+                f"| {r['profile']} | {r['batch']} | {r['seq_len']} | {r['num_splits']} "
+                f"| {r['gather_sdpa_p50_us']:.1f} | {r['triton_per_head_p50_us']:.1f} "
+                f"| {r['triton_gqa_p50_us']:.1f} | {r['speedup_vs_gather']:.2f}× "
+                f"| {r['triton_gqa_eff_bw_gbs']:.1f} "
+                f"| {r['gather_sdpa_extra_vram_mib']:.2f} → {r['triton_gqa_extra_vram_mib']:.2f} "
+                f"| {r['max_abs_err_bf16']:.6f} |"
+            )
+        lines.append("")
+
+    triton_serving = _load(ROOT / "reports/perf/triton_serving.json")
+    if triton_serving:
+        lines.extend([
+            "## 20. End-to-End HTTP Serving — PyTorch Gather vs Triton Fused PagedAttention",
+            "",
+            "Source: `reports/perf/triton_serving.json` · Mixed output lengths with 25% 1,024-word long prompts, "
+            "64 HTTP requests per concurrency, greedy BF16, `page_size=16`. Each Triton run is paired against "
+            "its matching Gather+SDPA baseline on the same checkpoint.",
+            "",
+            "| Qwen2.5 | Profile | Clients | Req/s | Normal P95 ms | Long P95 ms | Long TTFT P95 ms | Peak Device MiB | Triton Calls (Dec/Pre) | Changed / 64 |",
+            "|---|---|---:|---:|---:|---:|---:|---:|---|---:|",
+        ])
+        for run in triton_serving["runs"]:
+            for lv in run["levels"]:
+                changed = lv.get("changed_answers", "—")
+                t_calls = f"{lv.get('triton_decode_calls', 0)} / {lv.get('triton_prefill_calls', 0)}"
+                lines.append(
+                    f"| {run['model']} | `{run['profile']}` | {lv['concurrency']} | {lv['qps']:.2f} "
+                    f"| {lv['normal_prompt_p95_ms']:.0f} | {lv['long_prompt_p95_ms']:.0f} "
+                    f"| {lv['long_prompt_ttft_p95_ms']:.0f} | {lv['gpu_peak_mib']} | {t_calls} | {changed} |"
+                )
+        lines.append("")
+
+    apc = _load(ROOT / "reports/perf/prefix_caching.json")
+    if apc:
+        lines.extend([
+            "## 21. Automatic Prefix Caching (APC) on Shared-System-Prompt Serving",
+            "",
+            "Source: `reports/perf/prefix_caching.json` · Triton Fused PagedAttention (`page_size=16`) with a "
+            "512-word shared system prompt across mixed-length retrieval queries (64 HTTP requests per concurrency).",
+            "",
+            "| Qwen2.5 | Profile | Clients | Req/s | Model TTFT P50 ms | HTTP P95 ms | Prefill Tokens | Prefix Hits / Queries | Cached Tokens Skipped | Changed / 64 |",
+            "|---|---|---:|---:|---:|---:|---:|---|---:|---:|",
+        ])
+        for run in apc["runs"]:
+            for lv in run["levels"]:
+                changed = lv.get("changed_answers", "—")
+                hits = f"{lv.get('prefix_hits', 0)} / {lv.get('prefix_queries', 0)}"
+                lines.append(
+                    f"| {run['model']} | `{run['profile']}` | {lv['concurrency']} | {lv['qps']:.2f} "
+                    f"| {lv['model_ttft_p50_ms']:.1f} | {lv['http_ms']['p95']:.0f} "
+                    f"| {lv.get('prefill_tokens', 0):,} | {hits} "
+                    f"| {lv.get('prefix_cached_tokens', 0):,} | {changed} |"
+                )
+        lines.append("")
+
     return "\n".join(lines).rstrip() + "\n"
 
 

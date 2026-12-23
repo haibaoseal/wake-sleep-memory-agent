@@ -44,3 +44,20 @@ User Query / Update
 - **Qdrant**: cosine similarity index synced with SQLite lifecycle payloads (`status`, `consolidation_cycle`).
 - **Hash-Chained Audit (`src/audit/logger.py`)**: monotonic `seq`-ordered SHA-256 (or HMAC-SHA256) chain covering memory ingests, reconciliations, and adapter promotions/rollbacks.
 - **Adapter Registry (`src/registry.py`)**: tracks full adapter lineage (`version`, `parent_version`, `precision`, `data_sha256`, `git_commit`, `gate_report`) with CLI `list / promote / rollback / verify-audit`.
+
+## Online Serving Engine: Triton PagedAttention & Automatic Prefix Caching
+
+For local Hugging Face Qwen2 serving (`src/api/inference.py`, `src/wake_engine/continuous.py`, `src/wake_engine/paged_kv.py`, `src/wake_engine/triton_paged_attn.py`), the scheduler runs a single-GPU continuous batching worker with block-addressed KV storage:
+
+1. **Coalesced Physical KV Pool**: `PagePool` pre-allocates `(num_layers, 2, capacity + 1, num_kv_heads, page_size, head_dim)` so each `(page, kv_head)` block is strictly contiguous in HBM for 128-byte coalesced loads.
+2. **Fused OpenAI Triton Kernels (Zero Dense Gather)**:
+   - `store_kv_to_pages`: single-launch fused K+V scatter directly from post-RoPE `(B, H_kv, Q_LEN, D)` into physical pages, skipping left-padding slots (`slot < 0`).
+   - `paged_attention_decode`: GQA-grouped Tensor Core FlashDecoding (`grid = (B, H_kv, NUM_SPLITS)`) that loads each KV page once across all query heads sharing a KV head, accumulates online softmax in FP32, and splits KV pages across SMs when batch size is small and context is long.
+   - `paged_attention_prefill`: FlashAttention-style tiled causal attention reading directly from `BlockTable` pages for continuing chunks and prefix-cache hits (`past > 0`); fresh first chunks (`past == 0`) use Triton KV scatter + PyTorch cuDNN FlashAttention SDPA with zero gather.
+   - Clean automatic fallback to gathered SDPA on CPU or non-Triton environments keeps Linux CPU CI green without GPU dependencies.
+3. **Block-Level Automatic Prefix Caching (APC)**:
+   - Full immutable prompt pages are indexed by a deterministic 64-bit chained `blake2b` block hash (`H_k = hash(H_{k-1} || tokens_k)`), preventing cross-prefix collisions.
+   - Active sequences share matched prefix pages via reference counting; when `ref_count` drops to zero, full hashed pages move to an LRU `evictable` queue instead of being discarded, and are resurrected on subsequent prefix hits or evicted FIFO/LRU under memory pressure.
+   - `match_prefix` always leaves at least one uncached token (`max_blocks = (len(prompt) - 1) // page_size`) so shared prefix pages are strictly read-only (zero Copy-on-Write races) and first-token logits are always produced.
+   - The persistent `PagePool` is bound to the active `HuggingFaceLoRABackend` instance and automatically flushed (`_reset_pool`) on LoRA promotion, rollback, or OOM.
+

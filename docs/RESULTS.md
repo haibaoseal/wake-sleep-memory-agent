@@ -279,3 +279,77 @@ Each run uses 64 HTTP requests per concurrency, greedy BF16 and a 24-token outpu
 Selected profiles had 0 changed answers across 512 comparisons against the same dense baseline. The scheduler reused pages 14,208 times and interleaved decode and prefill in 457 iterations. Peak sampled device memory was 5,023 MiB. Device samples include other processes and can miss brief peaks.
 
 Normal and long P95 cover the complete HTTP response. Model TTFT excludes the admission queue. On 0.5B, the 1,024-token setting shortened five full Nimbus responses to `Violet 003`. Exact match counts alone missed the loss of information. The [run data](../reports/perf/paged_kv.json) includes these differences, allocator counters, PyTorch peak allocations and a separate 3,072-word overload test.
+
+## 19. Triton GQA-Grouped PagedAttention Decode Micro-Benchmark (Cold L2)
+
+Source: `reports/perf/triton_paged_kernel.json` · GPU: `NVIDIA GeForce RTX 4080 Laptop GPU` (`sm_89`, `bfloat16`, `page_size=16`) · Explicit `96 MiB` L2 flush before every timed iteration (Triton `3.4.0`, PyTorch `2.8.0+cu129`).
+
+| Profile | Batch | Seq Len | Splits | Gather+SDPA P50 (µs) | Per-Head Triton (µs) | GQA-TC Triton P50 (µs) | Speedup vs Gather | Cold-L2 BW (GB/s) | Extra VRAM Gather → Triton (MiB) | Max BF16 Err |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|
+| Qwen2.5-1.5B (Hq=12, Hkv=2, D=128) | 1 | 256 | 1 | 48.1 | 36.9 | 24.6 | 1.96× | 10.9 | 1.75 → 0.00 | 0.001953 |
+| Qwen2.5-1.5B (Hq=12, Hkv=2, D=128) | 1 | 512 | 2 | 65.5 | 39.9 | 26.6 | 2.46× | 19.9 | 3.50 → 0.02 | 0.000977 |
+| Qwen2.5-1.5B (Hq=12, Hkv=2, D=128) | 1 | 1024 | 4 | 91.1 | 39.8 | 26.2 | 3.48× | 40.3 | 7.00 → 0.03 | 0.000977 |
+| Qwen2.5-1.5B (Hq=12, Hkv=2, D=128) | 1 | 2048 | 4 | 150.5 | 64.5 | 39.9 | 3.77× | 52.7 | 14.00 → 0.03 | 0.000488 |
+| Qwen2.5-1.5B (Hq=12, Hkv=2, D=128) | 4 | 256 | 1 | 64.5 | 36.9 | 23.6 | 2.74× | 45.6 | 7.01 → 0.01 | 0.001953 |
+| Qwen2.5-1.5B (Hq=12, Hkv=2, D=128) | 4 | 512 | 2 | 98.3 | 62.5 | 27.6 | 3.56× | 76.7 | 14.01 → 0.06 | 0.000977 |
+| Qwen2.5-1.5B (Hq=12, Hkv=2, D=128) | 4 | 1024 | 4 | 156.7 | 72.7 | 31.7 | 4.94× | 132.9 | 28.07 → 0.11 | 0.000977 |
+| Qwen2.5-1.5B (Hq=12, Hkv=2, D=128) | 4 | 2048 | 4 | 291.8 | 126.0 | 53.2 | 5.48× | 158.1 | 56.01 → 0.11 | 0.000488 |
+| Qwen2.5-1.5B (Hq=12, Hkv=2, D=128) | 8 | 256 | 1 | 99.3 | 39.9 | 24.6 | 4.04× | 87.3 | 14.87 → 0.02 | 0.001953 |
+| Qwen2.5-1.5B (Hq=12, Hkv=2, D=128) | 8 | 512 | 2 | 157.7 | 65.5 | 31.7 | 4.97× | 133.7 | 28.02 → 0.12 | 0.000977 |
+| Qwen2.5-1.5B (Hq=12, Hkv=2, D=128) | 8 | 1024 | 4 | 293.9 | 112.7 | 39.9 | 7.36× | 211.3 | 56.09 → 0.21 | 0.000977 |
+| Qwen2.5-1.5B (Hq=12, Hkv=2, D=128) | 8 | 2048 | 4 | 663.5 | 210.9 | 67.6 | 9.82× | 249.0 | 112.02 → 0.21 | 0.000488 |
+| Qwen2.5-1.5B (Hq=12, Hkv=2, D=128) | 16 | 256 | 1 | 159.7 | 53.2 | 29.7 | 5.38× | 144.5 | 28.05 → 0.05 | 0.001953 |
+| Qwen2.5-1.5B (Hq=12, Hkv=2, D=128) | 16 | 512 | 1 | 302.1 | 94.2 | 50.2 | 6.02× | 169.1 | 56.17 → 0.05 | 0.000977 |
+| Qwen2.5-1.5B (Hq=12, Hkv=2, D=128) | 16 | 1024 | 2 | 703.5 | 175.7 | 67.6 | 10.41× | 249.7 | 112.05 → 0.24 | 0.000977 |
+| Qwen2.5-1.5B (Hq=12, Hkv=2, D=128) | 16 | 2048 | 2 | 1317.9 | 339.1 | 120.8 | 10.91× | 278.5 | 224.05 → 0.24 | 0.000488 |
+| Qwen2.5-0.5B (Hq=14, Hkv=2, D=64) | 1 | 512 | 2 | 50.2 | 33.8 | 22.5 | 2.23× | 11.8 | 2.00 → 0.01 | 0.000977 |
+| Qwen2.5-0.5B (Hq=14, Hkv=2, D=64) | 1 | 1024 | 4 | 74.8 | 33.8 | 22.5 | 3.32× | 23.4 | 4.00 → 0.02 | 0.000977 |
+| Qwen2.5-0.5B (Hq=14, Hkv=2, D=64) | 1 | 2048 | 4 | 117.8 | 58.4 | 35.8 | 3.29× | 29.4 | 8.00 → 0.02 | 0.000488 |
+| Qwen2.5-0.5B (Hq=14, Hkv=2, D=64) | 8 | 512 | 2 | 104.5 | 56.3 | 25.6 | 4.08× | 83.0 | 16.01 → 0.07 | 0.001953 |
+| Qwen2.5-0.5B (Hq=14, Hkv=2, D=64) | 8 | 1024 | 4 | 170.0 | 100.3 | 30.7 | 5.53× | 137.5 | 32.05 → 0.13 | 0.000977 |
+| Qwen2.5-0.5B (Hq=14, Hkv=2, D=64) | 8 | 2048 | 4 | 335.9 | 182.3 | 52.2 | 6.43× | 161.2 | 64.01 → 0.13 | 0.000488 |
+| Qwen2.5-0.5B (Hq=14, Hkv=2, D=64) | 16 | 512 | 1 | 162.8 | 65.5 | 37.9 | 4.30× | 112.2 | 32.07 → 0.03 | 0.001953 |
+| Qwen2.5-0.5B (Hq=14, Hkv=2, D=64) | 16 | 1024 | 2 | 332.8 | 111.6 | 51.2 | 6.50× | 165.0 | 64.06 → 0.14 | 0.000977 |
+| Qwen2.5-0.5B (Hq=14, Hkv=2, D=64) | 16 | 2048 | 2 | 741.9 | 206.8 | 84.0 | 8.83× | 200.3 | 128.03 → 0.14 | 0.000977 |
+
+## 20. End-to-End HTTP Serving — PyTorch Gather vs Triton Fused PagedAttention
+
+Source: `reports/perf/triton_serving.json` · Mixed output lengths with 25% 1,024-word long prompts, 64 HTTP requests per concurrency, greedy BF16, `page_size=16`. Each Triton run is paired against its matching Gather+SDPA baseline on the same checkpoint.
+
+| Qwen2.5 | Profile | Clients | Req/s | Normal P95 ms | Long P95 ms | Long TTFT P95 ms | Peak Device MiB | Triton Calls (Dec/Pre) | Changed / 64 |
+|---|---|---:|---:|---:|---:|---:|---:|---|---:|
+| Qwen2.5-1.5B-Instruct | `gather_paged_only` | 8 | 4.89 | 2630 | 2954 | 465 | 5329 | 0 / 0 | — |
+| Qwen2.5-1.5B-Instruct | `gather_paged_only` | 16 | 4.93 | 3942 | 4604 | 608 | 5717 | 0 / 0 | — |
+| Qwen2.5-1.5B-Instruct | `triton_paged_only` | 8 | 4.95 | 2475 | 2823 | 591 | 5539 | 3192 / 0 | 0 |
+| Qwen2.5-1.5B-Instruct | `triton_paged_only` | 16 | 5.08 | 3867 | 4321 | 581 | 5539 | 3192 / 0 | 0 |
+| Qwen2.5-1.5B-Instruct | `gather_chunk_1024` | 8 | 4.95 | 2365 | 2986 | 684 | 4953 | 0 / 0 | — |
+| Qwen2.5-1.5B-Instruct | `gather_chunk_1024` | 16 | 5.28 | 3723 | 4566 | 593 | 5027 | 0 / 0 | — |
+| Qwen2.5-1.5B-Instruct | `triton_chunk_1024` | 8 | 5.36 | 2118 | 2800 | 617 | 4901 | 3696 / 812 | 0 |
+| Qwen2.5-1.5B-Instruct | `triton_chunk_1024` | 16 | 5.77 | 3511 | 4081 | 674 | 5085 | 3640 / 812 | 0 |
+| Qwen2.5-0.5B-Instruct | `gather_paged_only` | 8 | 6.12 | 1745 | 2755 | 238 | 2973 | 0 / 0 | — |
+| Qwen2.5-0.5B-Instruct | `gather_paged_only` | 16 | 5.91 | 3050 | 3990 | 240 | 3389 | 0 / 0 | — |
+| Qwen2.5-0.5B-Instruct | `triton_paged_only` | 8 | 5.96 | 1756 | 2511 | 267 | 2971 | 3528 / 0 | 0 |
+| Qwen2.5-0.5B-Instruct | `triton_paged_only` | 16 | 6.10 | 3124 | 3907 | 194 | 2968 | 3456 / 0 | 0 |
+| Qwen2.5-0.5B-Instruct | `gather_chunk_512` | 8 | 4.42 | 2446 | 3468 | 907 | 3024 | 0 / 0 | — |
+| Qwen2.5-0.5B-Instruct | `gather_chunk_512` | 16 | 4.55 | 4009 | 4897 | 772 | 2733 | 0 / 0 | — |
+| Qwen2.5-0.5B-Instruct | `triton_chunk_512` | 8 | 4.85 | 2110 | 3395 | 816 | 2831 | 4032 / 1464 | 0 |
+| Qwen2.5-0.5B-Instruct | `triton_chunk_512` | 16 | 4.78 | 3708 | 5120 | 1022 | 2997 | 4104 / 1416 | 0 |
+
+## 21. Automatic Prefix Caching (APC) on Shared-System-Prompt Serving
+
+Source: `reports/perf/prefix_caching.json` · Triton Fused PagedAttention (`page_size=16`) with a 512-word shared system prompt across mixed-length retrieval queries (64 HTTP requests per concurrency).
+
+| Qwen2.5 | Profile | Clients | Req/s | Model TTFT P50 ms | HTTP P95 ms | Prefill Tokens | Prefix Hits / Queries | Cached Tokens Skipped | Changed / 64 |
+|---|---|---:|---:|---:|---:|---:|---|---:|---:|
+| Qwen2.5-1.5B-Instruct | `triton_no_apc` | 1 | 1.64 | 72.8 | 1013 | 63,008 | 0 / 0 | 0 | — |
+| Qwen2.5-1.5B-Instruct | `triton_no_apc` | 8 | 4.14 | 151.3 | 2597 | 63,008 | 0 / 0 | 0 | — |
+| Qwen2.5-1.5B-Instruct | `triton_no_apc` | 16 | 4.00 | 144.4 | 4678 | 63,008 | 0 / 0 | 0 | — |
+| Qwen2.5-1.5B-Instruct | `triton_apc` | 1 | 1.60 | 63.9 | 1038 | 800 | 64 / 64 | 62,208 | 0 |
+| Qwen2.5-1.5B-Instruct | `triton_apc` | 8 | 4.60 | 120.0 | 2372 | 800 | 64 / 64 | 62,208 | 0 |
+| Qwen2.5-1.5B-Instruct | `triton_apc` | 16 | 4.74 | 125.3 | 3948 | 800 | 64 / 64 | 62,208 | 0 |
+| Qwen2.5-0.5B-Instruct | `triton_no_apc` | 1 | 1.68 | 98.4 | 925 | 63,008 | 0 / 0 | 0 | — |
+| Qwen2.5-0.5B-Instruct | `triton_no_apc` | 8 | 3.67 | 284.9 | 2859 | 63,008 | 0 / 0 | 0 | — |
+| Qwen2.5-0.5B-Instruct | `triton_no_apc` | 16 | 3.71 | 312.3 | 4906 | 63,008 | 0 / 0 | 0 | — |
+| Qwen2.5-0.5B-Instruct | `triton_apc` | 1 | 2.05 | 49.0 | 908 | 800 | 64 / 64 | 62,208 | 16 |
+| Qwen2.5-0.5B-Instruct | `triton_apc` | 8 | 6.11 | 108.6 | 1972 | 800 | 64 / 64 | 62,208 | 13 |
+| Qwen2.5-0.5B-Instruct | `triton_apc` | 16 | 6.11 | 105.8 | 3175 | 800 | 64 / 64 | 62,208 | 11 |
