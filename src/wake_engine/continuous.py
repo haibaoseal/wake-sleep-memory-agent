@@ -9,6 +9,7 @@ from typing import Any
 
 from src.wake_engine.agent import HuggingFaceLoRABackend
 from src.wake_engine.paged_kv import BlockTable, PagedStep, PagePool
+from src.wake_engine.triton_paged_attn import register_triton_paged_attention, triton_available
 
 
 @dataclass
@@ -63,11 +64,17 @@ class ContinuousDecoder:
     """One iteration advances every live row and prefills only new arrivals."""
 
     def __init__(
-        self, backend: HuggingFaceLoRABackend, pool: PagePool | None = None, prefill_budget: int = 0
+        self,
+        backend: HuggingFaceLoRABackend,
+        pool: PagePool | None = None,
+        prefill_budget: int = 0,
+        paged_attention_backend: str = "auto",
     ) -> None:
         self.pool = pool
         self.prefill_budget = prefill_budget
+        self.paged_attention_backend = paged_attention_backend
         self.prefill_steps = self.partial_chunks = self.interleaved = self.prefill_tokens = 0
+        self.triton_decode_calls = self.triton_prefill_calls = 0
         self.max_prefill_width = 0
         self.backend = backend
         self.rows: list[_Sequence] = []
@@ -77,6 +84,19 @@ class ContinuousDecoder:
         self.eos = set(eos if isinstance(eos, list) else [eos])
         self.pad = backend.tokenizer.pad_token_id
         self.penalty = cfg.repetition_penalty or 1.0
+
+    def _should_use_triton(self) -> bool:
+        if self.paged_attention_backend == "gather":
+            return False
+        if self.backend.model.device.type != "cuda":
+            if self.paged_attention_backend == "triton":
+                raise RuntimeError("paged_attention_backend='triton' requires a CUDA device")
+            return False
+        if not triton_available():
+            if self.paged_attention_backend == "triton":
+                raise RuntimeError("paged_attention_backend='triton' requested, but OpenAI Triton is unavailable")
+            return False
+        return True
 
     @staticmethod
     def supported(backend: HuggingFaceLoRABackend) -> bool:
@@ -140,7 +160,7 @@ class ContinuousDecoder:
                 return self._advance(arrivals)
         except torch.cuda.OutOfMemoryError:
             pass
-        self.close()
+        self.close(drop_pool=True)
         torch.cuda.empty_cache()
         raise MemoryError("CUDA allocation failed in continuous decoding")
 
@@ -200,21 +220,56 @@ class ContinuousDecoder:
 
         return finished
 
-    def close(self) -> None:
+    def close(self, drop_pool: bool = True) -> None:
         if self.pool is not None:
             for row in self.rows:
                 self.pool.release(row.table)
-            self.pool.storage = None
+            if drop_pool:
+                self.pool.clear_cache()
+                self.pool.storage = None
         self.cache = None
         self.rows.clear()
+
+    def _run_paged_forward(self, model: Any, view: PagedStep, need_logits: bool) -> Any:
+        kwargs: dict[str, Any] = dict(
+            input_ids=view.input_ids,
+            attention_mask=view.mask,
+            position_ids=view.position_ids,
+            past_key_values=view,
+            use_cache=True,
+            return_dict=True,
+        )
+        if not view.use_triton:
+            if not need_logits:
+                model.model(**kwargs)
+                return None
+            return model(**kwargs, logits_to_keep=1).logits[:, -1].float()
+
+        attn_name = register_triton_paged_attention()
+        prev_impl = model.config._attn_implementation
+        model.config._attn_implementation = attn_name
+        kwargs["paged_step"] = view
+        try:
+            if not need_logits:
+                model.model(**kwargs)
+                return None
+            return model(**kwargs, logits_to_keep=1).logits[:, -1].float()
+        finally:
+            model.config._attn_implementation = prev_impl
 
     def _paged_advance(
         self, arrivals: list[tuple[list[int], int]], pool: PagePool
     ) -> dict[int, tuple[str, float, float]]:
         import torch
 
-        self.rows.extend(_Sequence(prompt, limit) for prompt, limit in arrivals)
         pool.allocate(self.backend.model)
+        for prompt, limit in arrivals:
+            seq = _Sequence(prompt, limit)
+            if pool.prefix_caching:
+                pool.match_prefix(seq.table, seq.prompt)
+            self.rows.append(seq)
+
+        use_triton = self._should_use_triton()
         decode = [i for i, row in enumerate(self.rows) if row.output]
         pending = [i for i, row in enumerate(self.rows) if not row.output]
         # Bound *padded* prefill work across the whole iteration. Oldest rows
@@ -236,23 +291,17 @@ class ContinuousDecoder:
                 self.max_prefill_width = max(self.max_prefill_width, len(group) * max(map(len, chunks)))
             else:
                 chunks = [[r.output[-1]] for r in group]
-            view = PagedStep(pool, [r.table for r in group], chunks, self.pad)
+            view = PagedStep(pool, [r.table for r in group], chunks, self.pad, use_triton=use_triton)
             complete = [j for j, r in enumerate(group) if r.table.length >= len(r.prompt)]
             self.partial_chunks += len(group) - len(complete)
-            model = self.backend.model
-            kwargs = dict(
-                input_ids=view.input_ids,
-                attention_mask=view.mask,
-                position_ids=view.position_ids,
-                past_key_values=view,
-                use_cache=True,
-                return_dict=True,
-            )
+            scores = self._run_paged_forward(self.backend.model, view, need_logits=bool(complete))
+            self.triton_decode_calls += view.triton_decode_calls
+            self.triton_prefill_calls += view.triton_prefill_calls
+            if is_prefill and pool.prefix_caching:
+                for row in group:
+                    pool.commit_prefix_pages(row.table, row.prompt)
             if not complete:
-                # Intermediate chunks populate KV only. Skip the vocabulary head.
-                model.model(**kwargs)
                 continue
-            scores = model(**kwargs, logits_to_keep=1).logits[:, -1].float()
             if len(complete) < len(group):
                 scores = scores.index_select(0, torch.tensor(complete, device=scores.device))
             logits.append(scores)

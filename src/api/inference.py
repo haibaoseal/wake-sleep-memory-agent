@@ -45,9 +45,13 @@ class InferenceScheduler:
         self._inflight = 0
         self._batches = self._scheduled = self._rejected = self._expired = self._failed = 0
         self._wait_ms = 0.0
-        self._pages = self._peak_pages = self._allocated = self._reused = 0
+        self._pages = self._peak_pages = self._cached_pages = self._allocated = self._reused = 0
         self._chunks = self._partial = self._interleaved = self._prefill_tokens = self._max_prefill = 0
+        self._prefix_queries = self._prefix_hits = self._prefix_cached_tokens = self._prefix_evictions = 0
+        self._triton_decode_calls = self._triton_prefill_calls = 0
         self._iterations = self._refills = self._active = self._fallbacks = 0
+        self._pool: PagePool | None = None
+        self._pool_backend: HuggingFaceLoRABackend | None = None
 
     def admit(self) -> None:
         with self._condition:
@@ -65,8 +69,15 @@ class InferenceScheduler:
             return (
                 f"ws_inference_kv_pages_used {self._pages}\n"
                 f"ws_inference_kv_pages_peak {self._peak_pages}\n"
+                f"ws_inference_kv_pages_cached {self._cached_pages}\n"
                 f"ws_inference_kv_allocations_total {self._allocated}\n"
                 f"ws_inference_kv_reuses_total {self._reused}\n"
+                f"ws_inference_prefix_queries_total {self._prefix_queries}\n"
+                f"ws_inference_prefix_hits_total {self._prefix_hits}\n"
+                f"ws_inference_prefix_cached_tokens_total {self._prefix_cached_tokens}\n"
+                f"ws_inference_prefix_evictions_total {self._prefix_evictions}\n"
+                f"ws_inference_triton_decode_calls_total {self._triton_decode_calls}\n"
+                f"ws_inference_triton_prefill_calls_total {self._triton_prefill_calls}\n"
                 f"ws_inference_prefill_steps_total {self._chunks}\n"
                 f"ws_inference_prefill_tokens_total {self._prefill_tokens}\n"
                 f"ws_inference_prefill_padded_peak {self._max_prefill}\n"
@@ -86,11 +97,27 @@ class InferenceScheduler:
                 f"ws_inference_failed_batches_total {self._failed}\n"
             )
 
+    def _reset_pool(self) -> None:
+        if self._pool is not None:
+            self._pool.clear_cache()
+            self._pool.storage = None
+            self._pool = None
+            self._pool_backend = None
+        with self._condition:
+            self._pages = 0
+            self._cached_pages = 0
+
     def submit(self, backend: HuggingFaceLoRABackend, prompt: str, limit: int) -> _Pending:
         if self.tokenizer.chat_template:
+            messages = []
+            if self.config.system_prompt:
+                messages.append({"role": "system", "content": self.config.system_prompt})
+            messages.append({"role": "user", "content": prompt})
             prompt = self.tokenizer.apply_chat_template(
-                [{"role": "user", "content": prompt}], tokenize=False, add_generation_prompt=True
+                messages, tokenize=False, add_generation_prompt=True
             )
+        elif self.config.system_prompt:
+            prompt = f"{self.config.system_prompt}\n\n{prompt}"
         tokens = self.tokenizer.encode(prompt)
         window = getattr(backend.model.config, "max_position_embeddings", None)
         budget = self.config.batch_token_budget
@@ -165,45 +192,84 @@ class InferenceScheduler:
                 self._wait_ms += item.wait_ms
         return ready
 
+    def _acquire_pool(self, backend: HuggingFaceLoRABackend) -> PagePool | None:
+        size = self.config.kv_page_size
+        if not size:
+            return None
+        if not self.config.prefix_caching:
+            return PagePool(self.config.batch_token_budget, size, prefix_caching=False)
+        if self._pool is None or self._pool_backend is not backend:
+            self._reset_pool()
+            self._pool = PagePool(self.config.batch_token_budget, size, prefix_caching=True)
+            self._pool_backend = backend
+        return self._pool
+
     def _continuous(self, batch: list[_Pending]) -> None:
         # Keep the list in sync with the decoder. If a step fails the caller
         # releases only the still-live futures, including any new arrivals.
-        size = self.config.kv_page_size
-        pool = PagePool(self.config.batch_token_budget, size) if size else None
-        decoder = ContinuousDecoder(batch[0].backend, pool, self.config.prefill_chunk_tokens)
+        pool = self._acquire_pool(batch[0].backend)
+        decoder = ContinuousDecoder(
+            batch[0].backend,
+            pool,
+            self.config.prefill_chunk_tokens,
+            paged_attention_backend=self.config.paged_attention_backend,
+        )
+        failed = False
         try:
             self._drive(batch, decoder)
+        except Exception:
+            failed = True
+            raise
         finally:
-            decoder.close()
+            keep_cached = bool(pool is not None and pool.prefix_caching and not failed)
+            decoder.close(drop_pool=not keep_cached)
+            if not keep_cached and pool is self._pool:
+                self._pool = None
+                self._pool_backend = None
             with self._condition:
                 self._pages = 0
+                self._cached_pages = pool.cached_pages if keep_cached and pool is not None else 0
 
     def _drive(self, batch: list[_Pending], decoder: ContinuousDecoder) -> None:
         new = batch.copy()
-        allocated = reused = steps = partial = interleaved = tokens = 0
+        pool = decoder.pool
+        allocated = pool.allocations if pool else 0
+        reused = pool.reuses if pool else 0
+        p_queries = pool.prefix_queries if pool else 0
+        p_hits = pool.prefix_hits if pool else 0
+        p_tokens = pool.prefix_cached_tokens if pool else 0
+        p_evictions = pool.prefix_evictions if pool else 0
+        steps = partial = interleaved = tokens = 0
+        t_dec = t_pre = 0
         while batch:
             with self._condition:
                 self._active = len(batch)
                 self._iterations += 1
             done = decoder.step([(q.tokens, q.limit) for q in new])
-            pool = decoder.pool
             if pool:
                 with self._condition:
                     self._pages = pool.used
                     self._peak_pages = max(self._peak_pages, pool.peak)
+                    self._cached_pages = pool.cached_pages
                     self._max_prefill = max(self._max_prefill, decoder.max_prefill_width)
                     self._allocated += pool.allocations - allocated
                     self._reused += pool.reuses - reused
+                    self._prefix_queries += pool.prefix_queries - p_queries
+                    self._prefix_hits += pool.prefix_hits - p_hits
+                    self._prefix_cached_tokens += pool.prefix_cached_tokens - p_tokens
+                    self._prefix_evictions += pool.prefix_evictions - p_evictions
+                    self._triton_decode_calls += decoder.triton_decode_calls - t_dec
+                    self._triton_prefill_calls += decoder.triton_prefill_calls - t_pre
                     self._chunks += decoder.prefill_steps - steps
                     self._partial += decoder.partial_chunks - partial
                     self._interleaved += decoder.interleaved - interleaved
                     self._prefill_tokens += decoder.prefill_tokens - tokens
-                    allocated, reused, steps = pool.allocations, pool.reuses, decoder.prefill_steps
-                    partial, interleaved, tokens = (
-                        decoder.partial_chunks,
-                        decoder.interleaved,
-                        decoder.prefill_tokens,
-                    )
+                    allocated, reused = pool.allocations, pool.reuses
+                    p_queries, p_hits = pool.prefix_queries, pool.prefix_hits
+                    p_tokens, p_evictions = pool.prefix_cached_tokens, pool.prefix_evictions
+                    t_dec, t_pre = decoder.triton_decode_calls, decoder.triton_prefill_calls
+                    steps, partial = decoder.prefill_steps, decoder.partial_chunks
+                    interleaved, tokens = decoder.interleaved, decoder.prefill_tokens
             for i in sorted(done, reverse=True):
                 batch.pop(i).result.set_result(done[i])
             with self._condition:
@@ -231,6 +297,7 @@ class InferenceScheduler:
                 if ContinuousDecoder.supported(batch[0].backend):
                     self._continuous(batch)
                     return
+                self._reset_pool()
                 with self._condition:
                     self._fallbacks += 1
             outputs = batch[0].backend.generate_online([q.tokens for q in batch], batch[0].limit)

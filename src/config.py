@@ -125,6 +125,9 @@ class APIConfig(BaseModel):
     continuous_batching: bool = False
     kv_page_size: int = Field(default=0, ge=0, le=256)
     prefill_chunk_tokens: int = Field(default=0, ge=0)
+    paged_attention_backend: Literal["auto", "triton", "gather"] = "auto"
+    prefix_caching: bool = False
+    system_prompt: str = ""
     batch_size: int = Field(default=0, ge=0, le=32)
     batch_token_budget: int = Field(default=4096, ge=1)
     batch_wait_ms: float = Field(default=3.0, ge=0, le=100)
@@ -143,6 +146,8 @@ class APIConfig(BaseModel):
                 raise ValueError("batch_token_budget must be a multiple of kv_page_size")
         elif self.prefill_chunk_tokens:
             raise ValueError("Chunked prefill requires kv_page_size")
+        elif self.prefix_caching:
+            raise ValueError("Prefix caching requires kv_page_size")
         return self
 
 
