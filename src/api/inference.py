@@ -43,6 +43,8 @@ class InferenceScheduler:
         self._queue: deque[_Pending] = deque()
         self._worker: Thread | None = None
         self._inflight = 0
+        self._draining = self._dispatching = False
+        self._drain_rejections = self._purges = 0
         self._batches = self._scheduled = self._rejected = self._expired = self._failed = 0
         self._wait_ms = 0.0
         self._pages = self._peak_pages = self._cached_pages = self._allocated = self._reused = 0
@@ -55,6 +57,9 @@ class InferenceScheduler:
 
     def admit(self) -> None:
         with self._condition:
+            if self._draining:
+                self._drain_rejections += 1
+                raise HTTPException(503, "Inference is draining", headers={"Retry-After": "1"})
             if self._inflight >= self.config.max_inflight:
                 self._rejected += 1
                 raise HTTPException(429, "Inference capacity exhausted", headers={"Retry-After": "1"})
@@ -63,6 +68,30 @@ class InferenceScheduler:
     def release(self) -> None:
         with self._condition:
             self._inflight -= 1
+
+    def maintenance(self, action: str = "status") -> dict[str, int | bool]:
+        """Quiesce a single worker. Admitted multi-pass requests may still submit."""
+        with self._condition:
+            if action == "drain":
+                self._draining = True
+            elif action == "resume":
+                self._draining = False
+            elif action == "purge":
+                # Futures can resolve before decoder.close() has released its pages.
+                if not self._draining or self._inflight or self._queue or self._dispatching:
+                    raise HTTPException(409, "Drain and wait for all inference work before purge")
+                self._reset_pool()
+                self._purges += 1
+            elif action != "status":
+                raise ValueError("Unknown maintenance action")
+            return {
+                "draining": self._draining,
+                "idle": not (self._inflight or self._queue or self._dispatching),
+                "inflight": self._inflight,
+                "queued": len(self._queue),
+                "cached_pages": self._cached_pages,
+                "purges": self._purges,
+            }
 
     def metrics(self) -> str:
         with self._condition:
@@ -88,6 +117,9 @@ class InferenceScheduler:
                 f"ws_inference_continuous_active {self._active}\n"
                 f"ws_inference_static_fallbacks_total {self._fallbacks}\n"
                 f"ws_inference_inflight {self._inflight}\n"
+                f"ws_inference_draining {int(self._draining)}\n"
+                f"ws_inference_drain_rejections_total {self._drain_rejections}\n"
+                f"ws_inference_pool_purges_total {self._purges}\n"
                 f"ws_inference_queued {len(self._queue)}\n"
                 f"ws_inference_batches_total {self._batches}\n"
                 f"ws_inference_sequences_total {self._scheduled}\n"
@@ -288,7 +320,12 @@ class InferenceScheduler:
                 batch = self._take_batch([])
                 if not batch:
                     continue
-            self._dispatch(batch)
+                self._dispatching = True
+            try:
+                self._dispatch(batch)
+            finally:
+                with self._condition:
+                    self._dispatching = False
             del batch
 
     def _dispatch(self, batch: list[_Pending]) -> None:

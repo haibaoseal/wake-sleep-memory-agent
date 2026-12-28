@@ -6,6 +6,7 @@ import argparse
 import json
 import math
 import os
+import secrets
 import tempfile
 import threading
 import time
@@ -64,9 +65,11 @@ def percentile(values, p):
     return round(sorted(values)[math.ceil(len(values) * p / 100) - 1], 2)
 
 
-def request_one(client, index, facts, context_words=0):
+def request_one(client, index, facts, context_words=0, unique=False):
     name, expected = facts[index % len(facts)]
     question = f"What is the call sign for {name}?"
+    if unique:
+        question = f"Request {index:05d}. " + question
     if context_words and index % 4 == 3:
         question = "Background notes:" + " context" * context_words + "\n" + question
     started = time.perf_counter()
@@ -90,7 +93,7 @@ def request_one(client, index, facts, context_words=0):
         return {"error": type(exc).__name__, "ms": (time.perf_counter() - started) * 1000}
 
 
-def measure(client, tokenizer, count, concurrency, facts, context_words=0):
+def measure(client, tokenizer, count, concurrency, facts, context_words=0, unique=False):
     samples = []
     stop = threading.Event()
     sampler = threading.Thread(target=sample_memory, args=(["load"], samples, stop), daemon=True)
@@ -98,7 +101,7 @@ def measure(client, tokenizer, count, concurrency, facts, context_words=0):
     try:
         with ThreadPoolExecutor(max_workers=concurrency) as pool:
             start = time.perf_counter()
-            rows = list(pool.map(lambda i: request_one(client, i, facts, context_words), range(count)))
+            rows = list(pool.map(lambda i: request_one(client, i, facts, context_words, unique), range(count)))
             seconds = time.perf_counter() - start
     finally:
         stop.set()
@@ -127,7 +130,8 @@ def measure(client, tokenizer, count, concurrency, facts, context_words=0):
 
 def compare_answers(baseline, run):
     """Pair by submission order, even when responses finish out of order."""
-    for key in ("model", "max_new_tokens", "long", "mixed", "context_words", "shared_prefix_words"):
+    for key in ("model", "max_new_tokens", "long", "mixed", "context_words", "shared_prefix_words",
+                "empty_prefix_cache", "unique_requests"):
         if baseline.get(key, False) != run.get(key, False):
             raise ValueError(f"Unmatched load profiles for {key}")
     by_level = {level["concurrency"]: level for level in baseline["levels"]}
@@ -141,6 +145,33 @@ def compare_answers(baseline, run):
         level["changed_indices"] = [i for i, (a, b) in enumerate(pairs) if a["answer"] != b["answer"]]
         level["changed_answers"] = len(level["changed_indices"])
         level["qps_ratio"] = round(level["qps"] / original["qps"], 3)
+
+
+def empty_cache(client):
+    """Empty KV only after all admitted work, including decoder teardown, has finished."""
+    headers = {"Authorization": "Bearer " + os.environ["WS_MAINTENANCE_KEY"]}
+
+    def post(action):
+        response = client.post(f"/v1/admin/inference/{action}", headers=headers)
+        response.raise_for_status()
+        return response.json()
+
+    state = post("drain")
+    try:
+        deadline = time.monotonic() + 10
+        while not state["idle"]:
+            if time.monotonic() > deadline:
+                raise RuntimeError("Drain timed out")
+            time.sleep(0.01)
+            state = post("status")
+        if client.get("/readyz").status_code != 503:
+            raise RuntimeError("Draining worker still ready")
+        if post("purge")["cached_pages"]:
+            raise RuntimeError("Prefix cache still populated")
+    finally:
+        post("resume")
+    client.get("/readyz").raise_for_status()
+    return state["cached_pages"]
 
 
 def main():
@@ -169,6 +200,8 @@ def main():
         help="Paged attention backend (Triton fused kernels vs PyTorch gather baseline)",
     )
     parser.add_argument("--prefix-caching", action="store_true", help="Enable block-level prefix caching")
+    parser.add_argument("--empty-prefix-cache", action="store_true", help="Purge KV after warmup and before each level")
+    parser.add_argument("--unique-requests", action="store_true", help="Add a distinct ticket number to each query")
     parser.add_argument("--capacity", type=int, default=32)
     parser.add_argument("--mixed", action="store_true", help="Alternate short and extended call signs")
     parser.add_argument(
@@ -178,6 +211,10 @@ def main():
         "--overload", action="store_true", help="Exercise admission, prompt rejection and recovery"
     )
     args = parser.parse_args()
+    if args.empty_prefix_cache:
+        if not args.continuous or not args.page_size or not args.batch_size:
+            parser.error("--empty-prefix-cache requires continuous paged serving")
+        os.environ["WS_MAINTENANCE_KEY"] = secrets.token_urlsafe(32)
     if args.context_words < 0 or args.shared_prefix_words < 0 or args.prefill_chunk < 0:
         parser.error("Context, shared prefix, and prefill sizes must be nonnegative")
     if args.page_size and (not args.continuous or not 1 <= args.page_size <= 256 or 4096 % args.page_size):
@@ -239,6 +276,8 @@ def main():
         "mixed": args.mixed,
         "context_words": args.context_words,
         "shared_prefix_words": args.shared_prefix_words,
+        "empty_prefix_cache": args.empty_prefix_cache,
+        "unique_requests": args.unique_requests,
         "gpu_total_mib": total,
         "before_load_mib": used,
         "max_new_tokens": 24,
@@ -285,7 +324,10 @@ def main():
                 ):
                     raise RuntimeError("Continuous decoder did not run on this checkpoint")
             for c in args.concurrency:
-                level = measure(client, tokenizer, args.requests, c, facts, args.context_words)
+                cleared = empty_cache(client) if args.empty_prefix_cache else None
+                level = measure(client, tokenizer, args.requests, c, facts, args.context_words, args.unique_requests)
+                if cleared is not None:
+                    level["cleared_idle_pages"] = cleared
                 if args.context_words:
                     for large, label in ((False, "normal"), (True, "long")):
                         rows = [

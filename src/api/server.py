@@ -8,9 +8,10 @@ import logging
 import os
 import time
 import uuid
+from concurrent.futures import Future
 from pathlib import Path
 from threading import Event, Lock, Thread
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
@@ -828,6 +829,10 @@ class WakeSleepService:
     def readiness(self) -> tuple[bool, dict[str, Any]]:
         checks: dict[str, Any] = {}
         ok = True
+        if self.scheduler:
+            state = self.scheduler.maintenance()
+            ok = not state["draining"]
+            checks["inference"] = {"ok": ok, **state}
         try:
             counts = self.agent.db.count_by_status()
             checks["sqlite"] = {"ok": True, "counts": counts}
@@ -848,7 +853,7 @@ class WakeSleepService:
             "active_lora_version": self.agent.backend.active_lora_version,
             "loaded_adapter": self.agent.backend.get_loaded_adapter_info(),
         }
-        return ok, checks
+        return ok and checks["backend"]["ok"], checks
 
 
 # ---------------------------------------------------------------------------
@@ -952,6 +957,20 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
 
     # --- Wake & Memory Routes (/v1 + legacy aliases) ---
 
+    @app.post("/v1/admin/inference/{action}")
+    def maintenance(
+        action: Literal["status", "drain", "purge", "resume"],
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, int | bool]:
+        expected = os.environ.get("WS_MAINTENANCE_KEY", "").strip()
+        if not expected or not service.scheduler:
+            raise HTTPException(404, "Inference maintenance disabled")
+        if not authorization or not hmac.compare_digest(
+            authorization.encode(), f"Bearer {expected}".encode()
+        ):
+            raise HTTPException(403, "Maintenance credential required")
+        return service.scheduler.maintenance(action)
+
     @app.post("/v1/wake/ingest", response_model=IngestResponse, dependencies=[Depends(_verify_api_key)])
     @app.post("/wake/ingest", response_model=IngestResponse, dependencies=[Depends(_verify_api_key)])
     def wake_ingest(req: IngestRequest) -> IngestResponse:
@@ -961,12 +980,25 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     @app.post("/wake/query", response_model=QueryResponse, dependencies=[Depends(_verify_api_key)])
     async def wake_query(req: QueryRequest) -> QueryResponse:
         scheduler = service.scheduler
-        if scheduler:
-            scheduler.admit()
-        try:
+        if not scheduler:
             return await run_in_threadpool(service.query, req)
+        scheduler.admit()
+        # Transfer the admission slot exactly once. Cancellation while the worker
+        # is running must not make an active request look drained.
+        started: Future[None] = Future()
+
+        def run_admitted() -> QueryResponse:
+            if not started.set_running_or_notify_cancel():
+                raise HTTPException(503, "Request cancelled before dispatch")
+            try:
+                return service.query(req)
+            finally:
+                scheduler.release()
+
+        try:
+            return await run_in_threadpool(run_admitted)
         finally:
-            if scheduler:
+            if started.cancel():
                 scheduler.release()
 
     @app.get("/v1/memories", dependencies=[Depends(_verify_api_key)])

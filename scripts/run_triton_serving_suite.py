@@ -1,6 +1,6 @@
 """Run real-GPU HTTP serving benchmarks for Triton PagedAttention and Automatic Prefix Caching.
 
-Produces two committed report JSONs under ``reports/perf/``:
+Produces two report JSONs in the chosen output directory:
 1. ``triton_serving.json`` — Gather+SDPA vs Triton Fused PagedAttention (paged-only and chunked).
 2. ``prefix_caching.json`` — Triton PagedAttention without vs with block-level Prefix Caching.
 """
@@ -149,11 +149,12 @@ def run_prefix_caching_suite(models_dir: Path, port: int) -> dict[str, Any]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--models-dir", type=Path, required=True)
+    parser.add_argument("--out-dir", type=Path, default=ROOT / "reports" / "perf")
     parser.add_argument("--port", type=int, default=18779)
     parser.add_argument("--only", choices=("all", "triton", "apc"), default="all")
     args = parser.parse_args()
 
-    out_dir = ROOT / "reports" / "perf"
+    out_dir = args.out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
     if args.only in ("all", "triton"):
         triton_data = run_triton_serving_suite(args.models_dir, args.port)

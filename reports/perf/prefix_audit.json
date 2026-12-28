@@ -1,0 +1,174 @@
+{
+  "schema": "prefix-audit-v1",
+  "model": "Qwen2.5-1.5B-Instruct",
+  "pairs": [
+    {
+      "order": "AB",
+      "A": {
+        "requests": 64,
+        "concurrency": 16,
+        "elapsed_s": 9.607,
+        "qps": 6.66,
+        "http_ms": {
+          "p50": 2238.14,
+          "p95": 3151.46,
+          "p99": 3529.96
+        },
+        "exact_answers": 64,
+        "prefix_queries": 0,
+        "prefix_hits": 0,
+        "prefix_cached_tokens": 0,
+        "prefill_tokens": 63570,
+        "cleared_idle_pages": 0,
+        "static_fallbacks": 0,
+        "triton_decode_calls": 4984
+      },
+      "B": {
+        "requests": 64,
+        "concurrency": 16,
+        "elapsed_s": 6.777,
+        "qps": 9.44,
+        "http_ms": {
+          "p50": 1604.93,
+          "p95": 2158.84,
+          "p99": 2436.28
+        },
+        "exact_answers": 64,
+        "prefix_queries": 64,
+        "prefix_hits": 62,
+        "prefix_cached_tokens": 53408,
+        "prefill_tokens": 10162,
+        "cleared_idle_pages": 152,
+        "static_fallbacks": 0,
+        "triton_decode_calls": 4872
+      },
+      "changed_answers": 0
+    },
+    {
+      "order": "BA",
+      "A": {
+        "requests": 64,
+        "concurrency": 16,
+        "elapsed_s": 9.141,
+        "qps": 7.0,
+        "http_ms": {
+          "p50": 2044.48,
+          "p95": 2626.31,
+          "p99": 2788.23
+        },
+        "exact_answers": 64,
+        "prefix_queries": 0,
+        "prefix_hits": 0,
+        "prefix_cached_tokens": 0,
+        "prefill_tokens": 63570,
+        "cleared_idle_pages": 0,
+        "static_fallbacks": 0,
+        "triton_decode_calls": 5068
+      },
+      "B": {
+        "requests": 64,
+        "concurrency": 16,
+        "elapsed_s": 6.191,
+        "qps": 10.34,
+        "http_ms": {
+          "p50": 1366.46,
+          "p95": 1777.81,
+          "p99": 1898.84
+        },
+        "exact_answers": 64,
+        "prefix_queries": 64,
+        "prefix_hits": 62,
+        "prefix_cached_tokens": 53440,
+        "prefill_tokens": 10130,
+        "cleared_idle_pages": 152,
+        "static_fallbacks": 0,
+        "triton_decode_calls": 4956
+      },
+      "changed_answers": 0
+    },
+    {
+      "order": "BA",
+      "A": {
+        "requests": 64,
+        "concurrency": 16,
+        "elapsed_s": 9.261,
+        "qps": 6.91,
+        "http_ms": {
+          "p50": 2085.37,
+          "p95": 2619.81,
+          "p99": 2828.21
+        },
+        "exact_answers": 64,
+        "prefix_queries": 0,
+        "prefix_hits": 0,
+        "prefix_cached_tokens": 0,
+        "prefill_tokens": 63570,
+        "cleared_idle_pages": 0,
+        "static_fallbacks": 0,
+        "triton_decode_calls": 5180
+      },
+      "B": {
+        "requests": 64,
+        "concurrency": 16,
+        "elapsed_s": 6.371,
+        "qps": 10.05,
+        "http_ms": {
+          "p50": 1433.99,
+          "p95": 1888.02,
+          "p99": 2034.72
+        },
+        "exact_answers": 64,
+        "prefix_queries": 64,
+        "prefix_hits": 62,
+        "prefix_cached_tokens": 53264,
+        "prefill_tokens": 10306,
+        "cleared_idle_pages": 152,
+        "static_fallbacks": 0,
+        "triton_decode_calls": 4872
+      },
+      "changed_answers": 0
+    },
+    {
+      "order": "AB",
+      "A": {
+        "requests": 64,
+        "concurrency": 16,
+        "elapsed_s": 8.757,
+        "qps": 7.31,
+        "http_ms": {
+          "p50": 2027.78,
+          "p95": 2549.04,
+          "p99": 2758.92
+        },
+        "exact_answers": 64,
+        "prefix_queries": 0,
+        "prefix_hits": 0,
+        "prefix_cached_tokens": 0,
+        "prefill_tokens": 63570,
+        "cleared_idle_pages": 0,
+        "static_fallbacks": 0,
+        "triton_decode_calls": 5068
+      },
+      "B": {
+        "requests": 64,
+        "concurrency": 16,
+        "elapsed_s": 6.16,
+        "qps": 10.39,
+        "http_ms": {
+          "p50": 1361.05,
+          "p95": 1745.04,
+          "p99": 1841.45
+        },
+        "exact_answers": 64,
+        "prefix_queries": 64,
+        "prefix_hits": 63,
+        "prefix_cached_tokens": 54896,
+        "prefill_tokens": 8674,
+        "cleared_idle_pages": 152,
+        "static_fallbacks": 0,
+        "triton_decode_calls": 4928
+      },
+      "changed_answers": 0
+    }
+  ]
+}

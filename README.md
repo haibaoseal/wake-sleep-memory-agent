@@ -4,6 +4,8 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
+**[Serving audit and operational guide](docs/SERVING_AUDIT.md)** · Verify the published comparisons with `python scripts/verify_serving_audit.py`. At B16/T2048, grouped Triton took 120.83 µs versus 324.75 µs for copy-avoiding GQA after a paged gather, and 124.93 µs with already-contiguous KV. In four paired HTTP trials with an initially empty prefix cache, caching raised median throughput 46.6% on repeated context. All 256 paired outputs matched. The new drain, purge and resume endpoints are opt-in.
+
 A local continual-learning memory service for LLM agents built around two components:
 1. **Wake (Online Serving)**: A SQLite + Qdrant conflict-override memory store with B-Tree indexed multi-hop graph traversal and an optional LoRA parametric bridge inside `POST /v1/wake/query`.
 2. **Sleep (Offline Consolidation)**: An asynchronous background LoRA consolidation worker (`POST /v1/sleep/jobs`, `202 Accepted`, cancellable, generation-CAS guarded) with self-distillation + KL/L2-SP regularization, `merge_and_unload()` serving, and a paired-bootstrap regression gate.
@@ -106,20 +108,20 @@ On the earlier [mixed prompt benchmark](docs/RESULTS.md#18-paged-kv-cache-and-ch
 - At 32 clients, switching from serial generation to fixed batches took short-answer throughput from 13.13 to 46.67 req/s (0.5B) and 10.66 to 32.38 req/s (1.5B). Start with **16 clients** on this laptop. For longer 1.5B answers, 16 and 32 clients reached 14.16 and 14.18 req/s, while HTTP P95 rose from 1.49 to 2.56 s.
 - [Full results](docs/RESULTS.md#16-local-http-inference-under-concurrency) cover one run per setting on eight repeated retrieval prompts, greedy decoding, up to 24 new tokens and in-memory storage. All 832 paired outputs matched between paths. The 0.5B short-answer run matched the expected string on 56/64 requests at each level. These figures measure local serving performance.
 
-Run each checkpoint separately with CUDA and the service, train and dev extras installed. The harness starts a loopback service with isolated state and writes per-request data. Replace the path for the 0.5B comparison.
+Run each checkpoint separately with CUDA and the service, train and dev extras installed. The harness starts a loopback service with isolated state and writes per-request data. The examples expect local checkpoints under ./models. Adjust that directory for your setup.
 
 ```powershell
-$model = "F:/WakeSleep/models/Qwen2.5-1.5B-Instruct"
+$model = "./models/Qwen2.5-1.5B-Instruct"
 python -m scripts.benchmark_serving --model $model --batch-size 0 --output outputs/serial.json
 python -m scripts.benchmark_serving --model $model --batch-size 8 --baseline outputs/serial.json --output outputs/batched.json
 # For longer answers append --long --requests 96 --concurrency 16 32 to both commands.
-python -m scripts.benchmark_serving --model F:/WakeSleep/models/Qwen2.5-0.5B-Instruct --batch-size 8 --capacity 8 --long --concurrency 32 --overload --output outputs/overload.json
+python -m scripts.benchmark_serving --model ./models/Qwen2.5-0.5B-Instruct --batch-size 8 --capacity 8 --long --concurrency 32 --overload --output outputs/overload.json
 ```
 
 For the continuous comparison, install `transformers==4.49.0` in the CUDA environment. Run one model at a time. The harness checks for CUDA allocation and rejects silent fallback. The Prometheus counters `ws_inference_refilled_sequences_total` and `ws_inference_decode_iterations_total` separate mid-generation admissions from decode iterations.
 
 ```powershell
-$model = "F:/WakeSleep/models/Qwen2.5-1.5B-Instruct"
+$model = "./models/Qwen2.5-1.5B-Instruct"
 python -m scripts.benchmark_serving --model $model --mixed --requests 96 --concurrency 8 16 32 --output outputs/fixed.json
 python -m scripts.benchmark_serving --model $model --mixed --requests 96 --concurrency 8 16 32 --continuous --baseline outputs/fixed.json --output outputs/continuous.json
 ```
@@ -127,7 +129,7 @@ python -m scripts.benchmark_serving --model $model --mixed --requests 96 --concu
 To reproduce the paged comparison, run the commands below for each model in a separate output directory. Use 512 for 0.5B and 1,024 for 1.5B. To measure paging alone, repeat the second command with a zero prefill budget.
 
 ```powershell
-$model = "F:/WakeSleep/models/Qwen2.5-1.5B-Instruct"
+$model = "./models/Qwen2.5-1.5B-Instruct"
 $load = @("--model", $model, "--continuous", "--mixed", "--context-words", "1024", "--requests", "64", "--concurrency", "8", "16")
 python -m scripts.benchmark_serving @load --output outputs/dense-kv.json
 python -m scripts.benchmark_serving @load --page-size 16 --prefill-chunk 1024 --baseline outputs/dense-kv.json --output outputs/paged-kv.json
@@ -137,8 +139,8 @@ Monitor `ws_inference_kv_pages_used`, `ws_inference_kv_pages_peak`, `ws_inferenc
 
 ```powershell
 # Reproduce cold-L2 Triton kernel micro-benchmark and end-to-end Triton / APC HTTP suites
-python -m scripts.benchmark_triton_kernel --output reports/perf/triton_paged_kernel.json
-python -m scripts.run_triton_serving_suite --models-dir F:/WakeSleep/models --port 18779
+python -m scripts.benchmark_triton_kernel --output outputs/triton_paged_kernel.json
+python -m scripts.run_triton_serving_suite --models-dir ./models --out-dir outputs/triton-suite --port 18779
 ```
 
 ### 4. Docker & Reproducing Real-GPU Benchmarks

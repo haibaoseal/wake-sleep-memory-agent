@@ -28,6 +28,8 @@ See [the evidence map](EVIDENCE_MAP.md) for the scope of each measurement.
 
 ## Deployment and evaluation limits
 
+The [single-worker maintenance protocol and performance audit](SERVING_AUDIT.md) cover queue admission, HTTP cancellation, decoder teardown, empty-cache measurement and recovery. Maintenance needs a separate operator key. A passing readiness check is local to this process.
+
 - **Deployment** — SQLite, local Qdrant and the in-process Sleep worker run on one node. Tenant isolation and distributed coordination are outside this configuration.
 - **Fact extraction** — Active-Graph multi-hop (`50.50%` 0.5B / `50.00%` 1.5B on MAB MH) relies on structured SPO fact clauses; on unstructured bilingual free-text (`evals/free_text_conflicts_v2_test.jsonl`), frozen regex extraction (`42.86%`) still trails raw RAG (`45.71%`).
 - **Simulation** — Any JSON generated with `backend="mock"` carries `"simulated": true` and is excluded from `docs/RESULTS.md`.
