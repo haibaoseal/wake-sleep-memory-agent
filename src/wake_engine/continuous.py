@@ -407,9 +407,10 @@ class ContinuousDecoder:
         adaptive = self.generation_path == "adaptive"
         drafts = self.drafts
         if self.assistant is not None:
-            if not adaptive or drafts is not None or self.eos or self.penalty != 1:
-                raise ValueError("Neural benchmark requires isolated fixed-length greedy generation")
+            if not adaptive or drafts is not None or self.penalty != 1:
+                raise ValueError("Neural benchmark requires isolated greedy generation")
             self.assistant.reserve(pool, runner)
+            self.assistant.configure_stops(self.eos)
             if active and not pending:
                 horizon = self.assistant.depth(self.rows, self.prefill_budget, pool)
                 if horizon:
@@ -494,6 +495,8 @@ class ContinuousDecoder:
             rows = [self.rows[i] for i in indices]
             tick = time.perf_counter_ns() if self.controller is not None or self.assistant is not None else 0
             packets = [plan(pool, rows, [chunks[i] for i in indices], decode)]
+            if self.assistant is not None:
+                self.assistant.stage_backlog(rows, pool, self.prefill_budget)
             for _ in range(1, depth):
                 # IDs are overwritten by the previous GPU winner before replay.
                 packets.append(plan(pool, rows, [[0] for _ in rows], True))

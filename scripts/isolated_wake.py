@@ -11,11 +11,14 @@ from src.wake_engine.packed_generation import PackedModel
 
 
 class IsolatedWake(Wake):
-    def __init__(self, model, draft, arm):
+    def __init__(self, model, draft, arm, *, natural=False):
         self.drafts = self.controller = self.assistant = None
         self.backend = HuggingFaceLoRABackend(model, load_in_4bit=False, temperature=0.0)
         cfg = self.backend.model.generation_config
-        cfg.eos_token_id = []
+        if not natural:
+            cfg.eos_token_id = []
+        elif set(cfg.eos_token_id) != {151643, 151645}:
+            raise ValueError("Unexpected EOS")
         cfg.repetition_penalty = 1.0
         if not ContinuousDecoder.supported(self.backend) or not PackedModel.supports(self.backend.model):
             raise RuntimeError("Need unmodified local BF16 Qwen2 on GPU")
@@ -23,7 +26,11 @@ class IsolatedWake(Wake):
             aux = HuggingFaceLoRABackend(draft, load_in_4bit=False, temperature=0.0)
             if aux.tokenizer.get_vocab() != self.backend.tokenizer.get_vocab():
                 raise ValueError("Token ID mismatch")
-            self.assistant = NeuralDraft(aux.model, Horizon(fixed=arm == "fixed2", detect=arm == "device"))
+            self.assistant = NeuralDraft(
+                aux.model,
+                Horizon(fixed=arm in ("fixed2", "staged"), detect=arm == "device"),
+                staged=arm == "staged",
+            )
         settings = APIConfig(
             continuous_batching=True,
             kv_page_size=BLOCK,
@@ -46,6 +53,8 @@ class IsolatedWake(Wake):
         values = super().stats()
         if self.assistant:
             values.update(self.assistant.policy.stats())
+            for key in ("staged_calls", "staged_tokens", "staged_captures"):
+                values[key] = self.assistant.policy.counts[key]
         return values
 
     async def reset(self):

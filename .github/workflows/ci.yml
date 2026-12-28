@@ -106,3 +106,6 @@ jobs:
           python -m scripts.report_adaptive
           python -m scripts.report_isolated
           python -m scripts.report_isolated --replication --report reports/perf/replication.json
+          python -m scripts.report_natural
+          python -m scripts.report_burst_refill
+          python -m scripts.inventory_diagnostic

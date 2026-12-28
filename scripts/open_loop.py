@@ -142,7 +142,7 @@ def summarize(rows):
         "max_ms": max(lat),
         "lag_p95_ms": percentile([r["lag_ms"] for r in rows], 95),
         "rps": round(len(ok) / seconds, 4),
-        "output_tps": round(sum(r["limit"] for r in ok) / seconds, 3),
+        "output_tps": round(sum(r.get("generated", r["limit"]) for r in ok) / seconds, 3),
         "within_500_ms": sum(t <= 500 for t in lat),
     }
     if rows and "expected" in rows[0]:
@@ -174,7 +174,13 @@ async def trial(client, trace, warm=False):
                 finish = time.monotonic()
                 r.raise_for_status()
                 payload = json.loads(raw)
-                if len(payload["ids"]) != row["limit"]:
+                if trace.get("natural"):
+                    length = len(payload["ids"])
+                    reason = "length" if length == row["limit"] else "stop"
+                    if length > row["limit"] or payload.get("finish") != reason:
+                        raise ValueError("Invalid termination")
+                    result.update(generated=length, finish=reason)
+                elif len(payload["ids"]) != row["limit"]:
                     raise ValueError("Output length changed")
                 result.update(out=payload["ids"], worker_ms=payload["worker_ms"])
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
@@ -260,7 +266,7 @@ def main():
     ap.add_argument("--rounds", type=int, default=3)
     ap.add_argument("--seed", type=int, default=301)
     ap.add_argument("--seeds", nargs="+", type=int)
-    known = [*WORKLOADS, "shift", "fresh", "open", "flood", "switch", "check"]
+    known = [*WORKLOADS, "essay", "paced", "azure", "shift", "fresh", "open", "flood", "switch", "check"]
     ap.add_argument("--cases", nargs="+", choices=known, default=known)
     ap.add_argument("--route-sweep", action="store_true", help="Generate matched single-token load levels")
     ap.add_argument("--port", type=int, default=19085)

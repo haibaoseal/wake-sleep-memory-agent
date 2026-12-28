@@ -23,7 +23,9 @@ def _accept_kernel() -> Any:
     import triton.language as tl
 
     @triton.jit
-    def _accept(ids, scores, limits, result, K: tl.constexpr):  # type: ignore[no-untyped-def]
+    def _accept(  # type: ignore[no-untyped-def]
+        ids, scores, limits, result, K: tl.constexpr, EOS_A: tl.constexpr = -1, EOS_B: tl.constexpr = -1
+    ):
         # One program per row. Reject everything from the first mismatch,
         # take the target correction (or bonus) and never emit past the limit.
         r = tl.program_id(0)
@@ -35,6 +37,11 @@ def _accept_kernel() -> Any:
         proposal = tl.load(ids + r * 3 + i, mask=i < K, other=-1)
         offered = tl.minimum(tl.load(limits + r) - 1, K)
         first = tl.min(tl.where((i < offered) & (proposal != winner), i, offered), 0)
+        # Only a target winner on the verified prefix can stop the request.
+        terminal = (winner == EOS_A) | (winner == EOS_B)
+        stop = tl.min(tl.where((i <= first) & terminal, i, 4), 0)
+        first = tl.minimum(first, stop)
+        offered = tl.minimum(offered, stop)
         tl.store(result + out, first + 1)
         tl.store(result + out + 1, offered)
         tl.store(result + out + 2 + 2 * i, tl.where(i <= first, winner, -1.0))
@@ -46,11 +53,13 @@ def _accept_kernel() -> Any:
 class NeuralDraft:
     """Separate KV storage, identical logical page ownership, no persistent token index."""
 
-    def __init__(self, model: Any, policy: Horizon) -> None:
+    def __init__(self, model: Any, policy: Horizon, *, staged: bool = False) -> None:
         if not PackedModel.supports(model):
             raise ValueError("Assistant requires an unmodified BF16 CUDA Qwen2")
         self.model = model
         self.policy = policy
+        self.staged = staged
+        self.stops = (-1, -1)
         self.runner: PackedModel | None = None
         self.pool: PagePool | None = None
         self.ids: Any = None
@@ -82,6 +91,49 @@ class NeuralDraft:
         self.out = torch.empty((MAX_ROWS, 10), device=target.device, dtype=torch.float32)
         self.host = torch.empty_like(self.out, device="cpu", pin_memory=True)
         self.pool = pool
+
+    def configure_stops(self, eos: set[int]) -> None:
+        ids = sorted(int(v) for v in eos if v is not None)
+        if len(ids) > 2:
+            raise ValueError("Neural verification supports at most two EOS IDs")
+        first, second = (ids + [-1, -1])[:2]
+        self.stops = (first, second)
+
+    def stage_backlog(self, rows: list[Any], pool: PagePool, budget: int) -> None:
+        """Pay down oversized prompt debt alongside an ordinary target packet.
+
+        Only read committed input IDs in pages allocated by the target. Leave
+        the last live token to generate the first real proposal. Stage 3 is
+        disjoint from the proposal chain and the target readback fences it.
+        """
+        if not self.staged or self.runner is None or pool is not self.pool:
+            return
+        debt = sum(r.table.length - r.draft_upto for r in rows)
+        if debt + len(rows) <= budget:
+            return
+        cursors, chunks = [], []
+        available = budget
+        for row in rows:
+            start = row.draft_upto
+            end = min(row.table.length, start + available)
+            if end <= start:
+                continue
+            chunk = (row.prompt + row.output)[start:end]
+            if len(chunk) != end - start:
+                raise ValueError("Assistant tried to stage an uncommitted token")
+            cursors.append(_Cursor(BlockTable(row.table.pages, start)))
+            chunks.append(chunk)
+            row.draft_upto = end
+            available -= end - start
+            if not available:
+                break
+        if chunks:
+            aux = plan(pool, cursors, chunks, False, reserved=True)
+            _, cold = self.runner.replay_packet(aux, 3)
+            c = self.policy.counts
+            c["staged_calls"] += 1
+            c["staged_tokens"] += budget - available
+            c["staged_captures"] += cold
 
     def depth(self, rows: list[Any], budget: int, pool: PagePool) -> int:
         cap = min(3, budget // len(rows) - 1, max(r.limit - len(r.output) - 1 for r in rows))
@@ -117,7 +169,9 @@ class NeuralDraft:
             captures += cold
             self.ids[:n, j].copy_(results[:n, 0])
         scores, cold = target.replay_packet(packet, 0, depth=k, proposals=self.ids[:n, :k])
-        _accept_kernel()[(n,)](self.ids, scores, self.limit, self.out, k, num_warps=1)
+        _accept_kernel()[(n,)](
+            self.ids, scores, self.limit, self.out, k, self.stops[0], self.stops[1], num_warps=1
+        )
         self.host[:n].copy_(self.out[:n], non_blocking=True)
         torch.cuda.current_stream().synchronize()
         elapsed = (time.perf_counter_ns() - start) // 1000

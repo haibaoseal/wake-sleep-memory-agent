@@ -26,7 +26,7 @@ KV_BYTES = POOL * 28 * 2 * 2 * 128 * 2
 
 class Request(BaseModel):
     ids: list[int] = Field(min_length=1, max_length=CONTEXT)
-    limit: int = Field(ge=1, le=128)
+    limit: int = Field(ge=1, le=512)
     rid: int = Field(ge=0)
 
 
@@ -141,13 +141,14 @@ class SuffixReset:
 
 
 class Vllm:
-    def __init__(self, model, suffix=0, *, isolated=False, assistant=None, depth=0):
+    def __init__(self, model, suffix=0, *, isolated=False, assistant=None, depth=0, natural=False):
         from vllm.engine.arg_utils import AsyncEngineArgs
         from vllm.v1.engine.async_llm import AsyncLLM
 
         self.suffix = suffix
         self.isolated = isolated
         self.depth = depth
+        self.natural = natural
         opts = {}
         if depth:
             if not assistant or suffix or not isolated:
@@ -192,7 +193,8 @@ class Vllm:
             temperature=0.0,
             repetition_penalty=1.0,
             max_tokens=req.limit,
-            ignore_eos=True,
+            ignore_eos=not self.natural,
+            stop_token_ids=[151645, 151643] if self.natural else None,
             output_kind=RequestOutputKind.FINAL_ONLY,
         )
         result = None
@@ -201,7 +203,16 @@ class Vllm:
         if result is None or not result.finished:
             raise RuntimeError("Incomplete engine result")
         self.hits += result.num_cached_tokens or 0
-        return list(result.outputs[0].token_ids)
+        choice = result.outputs[0]
+        ids = list(choice.token_ids)
+        if self.natural:
+            if choice.finish_reason not in ("length", "stop"):
+                raise RuntimeError("Unexpected finish")
+            if ids and ids[-1] in (151643, 151645):
+                ids.pop()
+            if (choice.finish_reason == "stop") != (len(ids) < req.limit):
+                raise RuntimeError("Length and EOS disagree")
+        return ids
 
     async def reset(self):
         ok = await self.engine.reset_prefix_cache()
@@ -230,7 +241,7 @@ class Vllm:
         self.engine.shutdown()
 
 
-def service(model, variant, *, factory=None, reference=False):
+def service(model, variant, *, factory=None, reference=False, natural=False):
     @asynccontextmanager
     async def lifespan(app):
         engine = (
@@ -273,10 +284,20 @@ def service(model, variant, *, factory=None, reference=False):
 
     @app.post("/generate")
     async def generate(req: Request):
+        if not natural and req.limit > 128:
+            raise HTTPException(422, "Legacy cap is 128")
         if len(req.ids) + req.limit > CONTEXT or min(req.ids) < 0 or max(req.ids) >= 151936:
             raise HTTPException(422, "Invalid token input")
         start = time.monotonic()
         ids = await app.state.engine.generate(req)
+        if natural:
+            if len(ids) > req.limit or any(v in (151643, 151645) for v in ids):
+                raise HTTPException(500, "Untrimmed stop or length overrun")
+            return {
+                "ids": ids,
+                "finish": "stop" if len(ids) < req.limit else "length",
+                "worker_ms": round((time.monotonic() - start) * 1000, 3),
+            }
         if len(ids) != req.limit:
             raise HTTPException(500, "Unexpected output length")
         return {"ids": ids, "worker_ms": round((time.monotonic() - start) * 1000, 3)}
