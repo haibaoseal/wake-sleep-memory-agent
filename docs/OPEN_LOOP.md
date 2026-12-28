@@ -59,6 +59,8 @@ The first routing result suggested lower P50 but included shape-capture stalls. 
 
 Each new worker received a separate 512-request primer at 40, 80, 160 and 40 requests/s after the short warmups. Prefix KV was reset before each measured trial. There were no new Wake graph captures during timed trials. The two blocks swapped engine order and reversed workload order. The rule set before this follow-up requires perfect labels, a lower latency in at least five of six paired trials, and more than 5% improvement in the median of that percentile. It is a screening rule, not a significance test. Each rate has six pairs, and the four rates share tickets.
 
+The original scheduler was replayed afterwards for attribution. Its four P50 / P95 pairs in ascending load order were 31.75 / 54.46, 31.50 / 52.50, 37.08 / 52.91 and 40.64 / 62.01 ms. It also scored 3,072/3,072. Its largest trial P95 dispatch lag was 4.289 ms. We checked that adding those controls left every original Wake and vLLM measurement, trace hash and gate decision unchanged. Including these controls, the primary and follow-up campaigns covered **11,952 timed requests**, with no failures. The following table compares the optimized worker to vLLM.
+
 | Offered req/s | P50 ms, Wake / vLLM | P50 reduction | P50 wins | P95 ms, Wake / vLLM | P95 wins | Completed req/s, Wake / vLLM |
 |---:|---:|---:|---:|---:|---:|---:|
 | 10 | 21.12 / 25.04 | 15.6% | 5/6 | 39.93 / 42.75 | 4/6 | 10.09 / 10.08 |
@@ -120,6 +122,8 @@ For the primary campaign use the following client options per new worker. Omit e
 
 For the sweep use FastAPI 0.136.3 in both environments, `--trace "$RUN/sweep.json" --output "$RUN/sweep-raw"` and two blocks. First run vllm then graph with `--seeds 2101 2201 2301`. Then restart graph and finish with vllm, both with `--seeds 2401 2501 2601 --reverse`. Identical priming and per-trial prefix resets are built into the driver.
 
+Complete the sweep with the additional stock controls in the same output directory. Use a fresh stock worker for each block, first with `--cases route80` for both seed blocks in the order above, then with `--cases route10 route40 route160` for the same two blocks. Keep the reverse flag on the second block each time.
+
 ```bash
 "$W" -m scripts.report_open_loop --trace "$RUN/load.json" --raw "$RUN/raw" --report "$RUN/primary.json"
 "$W" -m scripts.report_open_loop --trace "$RUN/sweep.json" --raw "$RUN/sweep-raw" --report "$RUN/routing.json"
@@ -129,7 +133,7 @@ For the sweep use FastAPI 0.136.3 in both environments, `--trace "$RUN/sweep.jso
 "$W" -m scripts.profile_wake_step --model "$MODEL" --trace "$RUN/profile.json" --graph --output "$RUN/packed.json"
 ```
 
-The public timing vectors contain no prompt or output IDs. The CPU verifier recomputes latency, completion rates and aggregate comparisons. Exact token agreement is counted during private export. Digests and counts alone cannot independently reconstruct the responses.
+The public timing vectors contain no prompt or output IDs. The CPU verifier recomputes latency, completion rates and aggregate comparisons. Exact token agreement is counted during private export. Digests and counts alone cannot independently reconstruct the responses. Queue-time totals are combined using `math.fsum` to keep rounding stable across Python versions.
 
 ```bash
 python -m scripts.report_open_loop
@@ -137,5 +141,7 @@ python -m scripts.report_open_loop --report reports/perf/route_sweep.json
 ```
 
 ### Using the optimization in the service
+
+In an additional application smoke check, a local FastAPI test client inserted a fact, replaced it and issued 12 English/Chinese queries with up to six in flight against the real 1.5B backend. All returned the expected answer substring. Drain and purge reduced retained pages from 90 to zero and a query succeeded after resume. These checks used an isolated store and were excluded from all latency numbers.
 
 For `configs/local-qwen15b.yaml`, mixed-limit admission is enabled by default for supported paged decoding. `WS_MIXED_OUTPUT_LIMITS=false` restores the old admission policy. Graphs are **opt-in**. Use `WS_PREFIX_CACHING=true`, `WS_PAGED_ATTN_BACKEND=triton` and `WS_DECODE_CUDA_GRAPHS=true` on a single serialized, unquantized Qwen2 inference worker. The ordinary service retains its own request limits and default sampling settings. Run a representative warmup, inspect `ws_inference_graph_captures_total` and `ws_inference_graph_replays_total`, and check the tail under the target concurrency. Drain and purge before replacing weights or reusing storage. Disable graphs and restart if the model or runtime does not support safe capture.

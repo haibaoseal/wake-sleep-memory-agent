@@ -34,8 +34,6 @@ def compare(left, right):
 
 
 def arm_names(case):
-    if case in SWEEP:
-        return ("graph", "vllm")
     return (*ARMS, "mixed") if case == "mixed" else ARMS
 
 
@@ -97,7 +95,6 @@ def export(trace_file, raw):
         trial["agreement"] = {
             f"{a}_vs_{b}": compare(outputs[a], outputs[b])
             for a, b in [("graph", "vllm"), ("graph", "stock"), ("stock", "vllm")]
-            if a in outputs and b in outputs
         }
         data["trials"].append(trial)
     return data
@@ -143,7 +140,7 @@ def verify(data):
     sweep = data["suite"] == "sweep"
     cases = SWEEP if sweep else CASES
     if sweep:
-        require(versions["graph"]["fastapi"] == versions["vllm"]["fastapi"], "Web stack mismatch")
+        require(len({versions[arm]["fastapi"] for arm in ARMS}) == 1, "Web stack mismatch")
     require(
         all(len({v[k] for v in versions.values()}) == 1 for k in ("torch", "uvicorn", "triton")),
         "Stack mismatch",
@@ -159,9 +156,7 @@ def verify(data):
         for t in trials:
             n = t["count"]
             require(set(t["arms"]) == set(arm_names(case)), "Arm mismatch")
-            expected_pairs = (
-                {"graph_vs_vllm"} if sweep else {"graph_vs_vllm", "graph_vs_stock", "stock_vs_vllm"}
-            )
+            expected_pairs = {"graph_vs_vllm", "graph_vs_stock", "stock_vs_vllm"}
             require(set(t["agreement"]) == expected_pairs, "Missing output comparison")
             for name, a in t["arms"].items():
                 total = verify_arm(name, a, case, t["seed"], n)
@@ -183,7 +178,9 @@ def verify(data):
             if case.startswith("route"):
                 agg["correct"] = sum(s["correct"] for s in stats)
             if name != "vllm":
-                agg["mean_queue_ms"] = round(sum(a["queue_ms"] for a in entries) / sum(counts), 3)
+                # Plain float sum changed between CPython 3.11 and 3.12.
+                # Accumulate at a consistent precision before rounding once.
+                agg["mean_queue_ms"] = round(math.fsum(a["queue_ms"] for a in entries) / sum(counts), 3)
                 agg["graph_captures"] = sum(a["graph_captures"] for a in entries)
             result[case]["arms"][name] = agg
         result[case]["agreement"] = {
@@ -198,7 +195,7 @@ def verify(data):
             result[case][metric + "_wins_vs_vllm"] = wins
             if sweep:
                 arms = result[case]["arms"]
-                clean = all(a["correct"] == sum(counts) for a in arms.values())
+                clean = all(arms[k]["correct"] == sum(counts) for k in ("graph", "vllm"))
                 result[case][metric + "_gate"] = (
                     clean
                     and len(trials) == 6

@@ -60,6 +60,11 @@ def test_verifier_rejects_missing_pairs_and_duplicate_seeds():
         verify(data)
 
 
+def test_queue_time_rounding_is_stable_on_supported_python_versions():
+    report = json.loads(DEFAULT.read_bytes())
+    assert verify(report)["saturation"]["arms"]["graph"]["mean_queue_ms"] == 766.734
+
+
 def test_fixed_schedule_replay_is_paired_to_the_public_traces():
     report = json.loads(DEFAULT.read_bytes())
     controls = json.loads(DEFAULT.with_name("paged_replay.json").read_bytes())
