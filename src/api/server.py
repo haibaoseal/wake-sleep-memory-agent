@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from src.api.console import router as console_routes
 from src.api.inference import InferenceScheduler, QueryInference
 from src.config import AppConfig, load_config
 from src.eval_gate.mab_adapter import MABAdapter
@@ -89,6 +90,17 @@ class MetricsCollector:
                 self.gate_promotions_total += 1
             else:
                 self.gate_rejections_total += 1
+
+    def query_stats(self) -> dict[str, int | float | None]:
+        """Cumulative counts since process start. Missing latencies stay null."""
+        with self._lock:
+            return {
+                "queries": self.requests_total,
+                "mean_ttft_ms": self.ttft_sum / self.ttft_count if self.ttft_count else None,
+                "mean_e2e_ms": self.e2e_sum / self.e2e_count if self.e2e_count else None,
+                "retrieved": self.retrieved_memories_total,
+                "bridge_hits": self.parametric_bridge_hits_total,
+            }
 
     def record_oom(self) -> None:
         with self._lock:
@@ -881,6 +893,27 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
         description="Online gated episodic memory inference + offline replay-mixed LoRA consolidation.",
     )
     app.state.service = service
+    app.include_router(console_routes)
+
+    @app.get("/v1/ops/summary", dependencies=[Depends(_verify_api_key)])
+    def summary() -> dict[str, Any]:
+        with service.agent.state_lock:
+            version = service.agent.backend.active_lora_version
+            counts = service.agent.db.count_by_status()
+        return {
+            "backend": cfg.model.backend,
+            "model": cfg.model.base_model_name_or_path.replace("\\", "/").rstrip("/").split("/")[-1],
+            "version": version,
+            "memory": counts,
+            "queries": service.metrics.query_stats(),
+            "scheduler": service.scheduler.snapshot() if service.scheduler else None,
+            "engine": {
+                "batch_size": cfg.api.batch_size, "page_size": cfg.api.kv_page_size,
+                "batch_token_budget": cfg.api.batch_token_budget,
+                "prefill_chunk_tokens": cfg.api.prefill_chunk_tokens,
+                "prefix_caching": cfg.api.prefix_caching,
+            },
+        }
 
     @app.middleware("http")
     async def structured_logging_middleware(request: Request, call_next: Any) -> Any:

@@ -61,6 +61,9 @@ dev = [
     "types-PyYAML>=6.0.12,<7.0.0",
 ]
 
+[tool.setuptools.package-data]
+"src.api" = ["ui/*.html", "ui/*.css", "ui/*.js", "ui/*.json"]
+
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["src*"]

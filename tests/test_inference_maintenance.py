@@ -35,6 +35,32 @@ def worker(tmp_path, monkeypatch):
     return app, scheduler, backend
 
 
+def test_console_shows_checked_archive_but_requires_auth_for_live_data(worker, monkeypatch):
+    from scripts.export_console import TARGET, export
+
+    app, scheduler, _ = worker
+    key = secrets.token_urlsafe(24)
+    monkeypatch.setenv("WS_API_KEY", key)
+    with TestClient(app) as client:
+        for asset in ("", "/style.css", "/app.js", "/bench.json"):
+            response = client.get("/console" + asset)
+            assert response.status_code == 200 and key not in response.text
+            assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+            assert "no-store" in response.headers["cache-control"]
+        assert client.get("/console/reports").status_code == 404
+        assert TARGET.read_text(encoding="utf-8") == export()
+        path = "/v1/ops/summary"
+        assert client.get(path).status_code == 401
+        assert client.get(path, headers={"Authorization": "Bearer bad"}).status_code == 401
+        scheduler.maintenance("drain")
+        res = client.get(path, headers={"Authorization": "Bearer " + key})
+        assert res.status_code == 200 and key not in res.text
+        data = res.json()
+        assert data["queries"]["queries"] == 0 and data["queries"]["mean_e2e_ms"] is None
+        assert data["scheduler"]["draining"] and data["scheduler"]["active"] == 0
+        assert "/" not in data["model"] and "\\" not in data["model"]
+
+
 def test_maintenance_disabled_by_default_and_readiness(worker, monkeypatch):
     app, scheduler, _ = worker
     key = secrets.token_urlsafe(24)
@@ -86,7 +112,7 @@ def test_dispatch_teardown_still_prevents_purge(worker, monkeypatch):
 @pytest.mark.parametrize("running", [True, False])
 def test_cancelled_http_caller_never_releases_live_slot(worker, monkeypatch, running):
     app, scheduler, _ = worker
-    route = next(r.endpoint for r in app.routes if r.path == "/v1/wake/query")
+    route = next(r.endpoint for r in app.routes if getattr(r, "path", None) == "/v1/wake/query")
     entered, leave = Event(), Event()
 
     def blocking(_):

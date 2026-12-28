@@ -93,6 +93,21 @@ class InferenceScheduler:
                 "purges": self._purges,
             }
 
+    def snapshot(self) -> dict[str, int | bool]:
+        with self._condition:
+            return {
+                **self.maintenance(),
+                "active": self._active,
+                "pages": self._pages,
+                "peak_pages": self._peak_pages,
+                "prefix_hits": self._prefix_hits,
+                "prefix_queries": self._prefix_queries,
+                "rejected": self._rejected,
+                "expired": self._expired,
+                "failed_batches": self._failed,
+                "fallbacks": self._fallbacks,
+            }
+
     def metrics(self) -> str:
         with self._condition:
             return (

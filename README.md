@@ -1,5 +1,9 @@
 # Wake-Sleep Memory Agent
 
+[Operator console](#2-run-the-api-and-submit-asynchronous-sleep-tasks) · [Reproduce the GPU measurements](docs/SERVING_AUDIT.md)
+
+![Seven measured decode paths on the same inputs. The active service in this screenshot uses the mock backend.](docs/console.png)
+
 [![CI](https://github.com/haibaoseal/wake-sleep-memory-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/haibaoseal/wake-sleep-memory-agent/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -65,6 +69,10 @@ python tasks.py ci
 ```
 
 ### 2. Run the API and submit asynchronous Sleep tasks
+
+Open [the serving console](http://127.0.0.1:8080/console) after starting the API. No frontend build or CDN is required. **Performance** reads the checked RTX 4080 archive, even on a CPU host. **Monitoring** shows this process only, with 5 s samples while visible. Empty latencies and an absent scheduler stay unavailable. The query, memory and training tabs act on the configured service, including real writes. Use a throwaway database for evaluation.
+
+Set `WS_API_KEY` before exposing the API to other users. Connect over loopback or HTTPS and enter that key in the console. Its lifetime is limited to the tab. Never enter the maintenance key. Rebuild the packaged archive with `python -m scripts.export_console` after updating both audited reports.
 
 ```bash
 python -m alembic upgrade head

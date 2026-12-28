@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Wake-Sleep · 推理工作台</title>
+    <link rel="stylesheet" href="/console/style.css" />
+    <script src="/console/app.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="#bench">
+        <svg viewBox="0 0 36 30" aria-hidden="true">
+          <path
+            d="M1 15H8L12 3L18 27L24 8L28 15H35"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="3"
+            stroke-linejoin="round"
+          />
+        </svg>
+        Wake-Sleep</a
+      ><span class="breadcrumb">推理工作台</span>
+      <div class="right"><span id="live">正在读取服务</span><button id="auth">连接设置</button></div>
+    </header>
+    <div class="layout">
+      <nav>
+        <div class="label">实验</div>
+        <a href="#bench"
+          ><svg viewBox="0 0 20 20"><path d="M3 2v15h15M7 13V8m4 5V4m4 9V7" /></svg>性能对照</a
+        >
+        <a href="#query"
+          ><svg viewBox="0 0 20 20"><path d="m4 5 5 5-5 5m6 0h7" /></svg>请求调试</a
+        >
+        <div class="label">服务</div>
+        <a href="#observe"
+          ><svg viewBox="0 0 20 20"><path d="M1 11h4l3-8 4 14 3-6h4" /></svg>运行监控</a
+        >
+        <a href="#memory"
+          ><svg viewBox="0 0 20 20">
+            <ellipse cx="10" cy="5" rx="7" ry="3" />
+            <path d="M3 5v10c0 4 14 4 14 0V5M3 10c0 4 14 4 14 0" /></svg
+          >记忆库</a
+        >
+        <a href="#sleep"
+          ><svg viewBox="0 0 20 20"><path d="M3 4h14v12H3zm3 4h8m-8 4h5" /></svg>训练任务</a
+        >
+        <footer>
+          <a href="/docs" target="_blank" rel="noopener">API 文档 ↗</a><span>进程级监控</span>
+        </footer>
+      </nav>
+      <main>
+        <div id="notice" role="alert" hidden></div>
+        <section id="bench">
+          <div class="top">
+            <h1>性能对照</h1>
+            <a class="button" href="/console/bench.json" download="wake-benchmark.json"
+              >导出实测 JSON ↓</a
+            >
+          </div>
+          <p class="hint">归档实验　/　RTX 4080 Laptop · 12 GB　/　BF16　/　与当前服务状态分开记录</p>
+          <div class="tabs">
+            <button data-tab="decode">单层解码</button><button data-tab="http">HTTP 服务</button>
+          </div>
+          <div class="top">
+            <h2 id="plotName">解码耗时</h2>
+            <select id="shape" aria-label="批量与上下文"></select>
+          </div>
+          <div id="numbers" class="numbers"></div>
+          <div id="plot" aria-live="polite"></div>
+          <div class="footnote" id="method"></div>
+          <details>
+            <summary>查看逐轮数据与测量方法</summary>
+            <div id="raw" class="scroll"></div>
+          </details>
+        </section>
+        <section id="query" hidden>
+          <h1>请求调试</h1>
+          <p class="hint">在当前服务执行一次检索和生成。结果只显示在本页。</p>
+          <form id="queryForm">
+            <label for="question">输入问题</label
+            ><textarea
+              id="question"
+              required
+              rows="4"
+              maxlength="8000"
+              placeholder="输入与已有记忆相关的问题"
+            ></textarea>
+            <div class="top">
+              <label><input id="bridge" type="checkbox" /> 尝试参数记忆桥接</label
+              ><button class="primary">运行查询</button>
+            </div>
+          </form>
+          <article id="reply" hidden>
+            <h2>回答</h2>
+            <p class="output" id="answer"></p>
+            <div id="qStats" class="numbers"></div>
+            <p id="qMeta" class="hint"></p>
+          </article>
+        </section>
+        <section id="observe" hidden>
+          <div class="top">
+            <h1>运行监控</h1>
+            <button id="refresh">刷新</button>
+          </div>
+          <p class="hint" id="scope"></p>
+          <div id="stats" class="numbers"></div>
+          <h2>最近采样</h2>
+          <div id="series"></div>
+          <h2>调度器与缓存</h2>
+          <div id="scheduler" class="scroll"></div>
+          <div class="footnote">
+            仅统计当前服务进程。前台每 5 秒采样，最多保留 60 个点。无调度器或无观测时显示缺失。
+          </div>
+        </section>
+        <section id="memory" hidden>
+          <div class="top">
+            <h1>记忆库</h1>
+            <button id="reloadMemory">刷新</button>
+          </div>
+          <p class="hint">按实体名纠正事实。新值取代已有的生效记录，旧值保留在历史中。</p>
+          <form id="ingestForm">
+            <label>实体名<input id="entity" type="text" required maxlength="256" /></label
+            ><label>当前值<input id="value" type="text" maxlength="4096" required /></label
+            ><button class="primary">核对写入</button>
+          </form>
+          <p id="ingested" role="status"></p>
+          <div class="top">
+            <h2 id="memoryTitle">最近记录</h2>
+            <input id="search" type="search" placeholder="筛选已加载的实体" aria-label="筛选实体" />
+          </div>
+          <div id="memories" class="scroll"></div>
+        </section>
+        <section id="sleep" hidden>
+          <div class="top">
+            <h1>训练任务</h1>
+            <button id="reloadJobs">刷新</button>
+          </div>
+          <p class="hint">任务由当前进程异步运行。训练完成后由评测决定是否发布。</p>
+          <div class="top">
+            <span id="trainState"></span
+            ><button id="train" class="primary" disabled>新建训练任务</button>
+          </div>
+          <div class="scroll" id="jobs"></div>
+          <h2>发布记录</h2>
+          <div class="scroll" id="history"></div>
+        </section>
+      </main>
+    </div>
+    <dialog id="connect">
+      <form id="connectForm">
+        <h2>连接当前服务</h2>
+        <p>令牌仅在当前页面内存中使用。未设置服务密钥时可留空。</p>
+        <label>服务令牌<input id="apiKey" type="password" autocomplete="off" /></label>
+        <div class="top">
+          <button type="button" id="forget">清除凭据</button><button class="primary">连接</button>
+        </div>
+        <button type="button" class="close" aria-label="关闭">×</button>
+      </form>
+    </dialog>
+    <dialog id="confirm">
+      <h2 id="confirmTitle"></h2>
+      <p class="output" id="confirmText"></p>
+      <div class="right">
+        <button class="close">取消</button><button class="primary" id="commit">确认</button>
+      </div>
+    </dialog>
+  </body>
+</html>

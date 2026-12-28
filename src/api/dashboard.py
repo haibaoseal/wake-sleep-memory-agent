@@ -11,11 +11,13 @@ st.set_page_config(page_title="Wake-Sleep 记忆服务", layout="wide")
 
 
 def request(path: str, body: dict[str, Any] | None = None) -> Any:
+    token = st.session_state.get("service_token", "").strip()
+    headers = {"Authorization": "Bearer " + token} if token else {}
     try:
         if body is None:
-            response = httpx.get(API_URL + path, timeout=10, trust_env=False)
+            response = httpx.get(API_URL + path, headers=headers, timeout=10, trust_env=False)
         else:
-            response = httpx.post(API_URL + path, json=body, timeout=900, trust_env=False)
+            response = httpx.post(API_URL + path, headers=headers, json=body, timeout=900, trust_env=False)
         response.raise_for_status()
         return response.json()
     except httpx.HTTPStatusError as exc:
@@ -27,6 +29,8 @@ def request(path: str, body: dict[str, Any] | None = None) -> Any:
 
 def main() -> None:
     st.title("Wake-Sleep 记忆服务")
+    st.link_button("打开推理工作台与异步任务记录", API_URL + "/console")
+    st.sidebar.text_input("服务令牌（启用鉴权时填写）", type="password", key="service_token")
     health = request("/health")
     st.caption(f"{health['backend']} · {health['model']} · {health['active_lora_version']}")
     wake, sleep = st.tabs(["查询与纠正", "训练与发布"])
