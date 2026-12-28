@@ -12,6 +12,7 @@ from threading import Condition, Thread
 from fastapi import HTTPException
 
 from src.config import APIConfig
+from src.wake_engine.adaptive_draft import AdaptiveDraft
 from src.wake_engine.agent import BaseInferenceBackend, HuggingFaceLoRABackend
 from src.wake_engine.continuous import ContinuousDecoder
 from src.wake_engine.draft import DraftIndex
@@ -42,7 +43,10 @@ class InferenceScheduler:
         *,
         benchmark_drafts: DraftIndex | None = None,
     ) -> None:
+        if config.request_speculation and benchmark_drafts is not None:
+            raise ValueError("Request-local speculation cannot share a benchmark index")
         self._benchmark_drafts = benchmark_drafts
+        self._private_counts = dict.fromkeys(("draft_calls", "proposed", "accepted", "skipped_drafts"), 0)
         if not config.batch_size:
             raise ValueError("Inference scheduler requires a positive batch size")
         self.config = config
@@ -158,6 +162,7 @@ class InferenceScheduler:
                 f"ws_inference_expired_total {self._expired}\n"
                 f"ws_inference_failed_batches_total {self._failed}\n"
                 + "".join(f"ws_inference_{k}_total {v}\n" for k, v in self._step_counts.items())
+                + "".join(f"ws_inference_private_{k}_total {v}\n" for k, v in self._private_counts.items())
             )
 
     def _reset_pool(self) -> None:
@@ -281,6 +286,7 @@ class InferenceScheduler:
         # Keep the list in sync with the decoder. If a step fails the caller
         # releases only the still-live futures, including any new arrivals.
         pool = self._acquire_pool(batch[0].backend)
+        private = AdaptiveDraft(private=True) if self.config.request_speculation else None
         decoder = ContinuousDecoder(
             batch[0].backend,
             pool,
@@ -289,7 +295,7 @@ class InferenceScheduler:
             decode_cuda_graphs=self.config.decode_cuda_graphs,
             generation_path=self.config.generation_path,
             batch_size=self.config.batch_size,
-            drafts=self._benchmark_drafts,
+            drafts=private or self._benchmark_drafts,
         )
         failed = False
         try:
@@ -306,6 +312,13 @@ class InferenceScheduler:
             with self._condition:
                 self._pages = 0
                 self._cached_pages = pool.cached_pages if keep_cached and pool is not None else 0
+                if private is not None:
+                    self._private_counts["draft_calls"] += private.calls
+                    self._private_counts["proposed"] += private.proposed
+                    self._private_counts["accepted"] += private.accepted
+                    self._private_counts["skipped_drafts"] += (
+                        private.counts["empty"] + private.counts["bypass"]
+                    )
 
     def _drive(self, batch: list[_Pending], decoder: ContinuousDecoder) -> None:
         new = batch.copy()
@@ -324,6 +337,9 @@ class InferenceScheduler:
             with self._condition:
                 self._active = len(batch)
                 self._iterations += 1
+                if decoder.controller is not None:
+                    age = 1000 * (time.perf_counter() - self._queue[0].arrival) if self._queue else 0.0
+                    decoder.controller.backlog(len(self._queue), age)
             done = decoder.step([(q.tokens, q.limit) for q in new])
             if pool:
                 with self._condition:

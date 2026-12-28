@@ -260,7 +260,8 @@ def main():
     ap.add_argument("--rounds", type=int, default=3)
     ap.add_argument("--seed", type=int, default=301)
     ap.add_argument("--seeds", nargs="+", type=int)
-    ap.add_argument("--cases", nargs="+", choices=WORKLOADS, default=list(WORKLOADS))
+    known = [*WORKLOADS, "shift", "fresh"]
+    ap.add_argument("--cases", nargs="+", choices=known, default=known)
     ap.add_argument("--route-sweep", action="store_true", help="Generate matched single-token load levels")
     ap.add_argument("--port", type=int, default=19085)
     ap.add_argument("--reverse", action="store_true")

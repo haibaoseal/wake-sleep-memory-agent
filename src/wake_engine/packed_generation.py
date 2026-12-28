@@ -154,6 +154,7 @@ class PackedModel:
         self.cos, self.sin = cs.contiguous(), sn.contiguous()
         self.chosen = torch.empty((4, MAX_ROWS, 2), device=self.device, dtype=torch.float32)
         self.host = torch.empty_like(self.chosen, device="cpu", pin_memory=True)
+        self.verify_host = torch.empty((8 * MAX_ROWS, 2), dtype=torch.float32, device="cpu", pin_memory=True)
         self.stream = torch.cuda.Stream(device=self.device)
 
     def _norm(self, x: Any, skip: Any, weight: Any) -> tuple[Any, Any]:
@@ -255,12 +256,14 @@ class PackedModel:
         host = torch.empty((4, inputs.numel()), device="cpu", dtype=torch.int32, pin_memory=True)
         return _Graph(graph, inputs, output, host)
 
-    def verify(self, packet: tuple[Shape, list[int]], count: int) -> tuple[list[Any], int]:
+    def verify(
+        self, packet: tuple[Shape, list[int]], count: int, histories: list[list[int]] | None = None
+    ) -> tuple[list[Any], int]:
         """Verify every position of a packed, causal greedy batch in one pass."""
         import torch
 
         shape, data = packet
-        if self.penalty != 1 or shape.splits or not 1 <= count <= shape.size <= 4 * MAX_ROWS:
+        if shape.splits or not 1 <= count <= shape.size <= 8 * MAX_ROWS:
             raise ValueError("Invalid verification batch")
         shape = replace(shape, verify=True)
         entry = self.graphs.get(shape)
@@ -273,8 +276,24 @@ class PackedModel:
             entry.staging[0].copy_(cpu)
             entry.inputs.copy_(entry.staging[0], non_blocking=True)
         entry.graph.replay()
-        compact = self.host.view(-1, 2)[:count]
-        compact.copy_(entry.outputs[:count], non_blocking=True)
+        compact = self.verify_host[:count]
+        choices = entry.outputs[:count]
+        if self.penalty != 1:
+            from transformers import RepetitionPenaltyLogitsProcessor
+
+            if histories is None or len(histories) != count or not all(histories):
+                raise ValueError("Every verification position needs a nonempty history")
+            # Repeat an existing ID for left padding to leave the penalized set
+            # unchanged. Never expose future guesses to earlier positions.
+            width = max(map(len, histories))
+            ids = torch.tensor(
+                [[row[0]] * (width - len(row)) + row for row in histories],
+                device=self.device,
+                dtype=torch.long,
+            )
+            scores = RepetitionPenaltyLogitsProcessor(self.penalty)(ids, choices.float())
+            choices = greedy(scores.contiguous())
+        compact.copy_(choices, non_blocking=True)
         torch.cuda.current_stream().synchronize()
         return compact.tolist(), captured
 

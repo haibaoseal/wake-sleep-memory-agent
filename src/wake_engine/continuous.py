@@ -7,6 +7,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from src.wake_engine.adaptive_draft import AdaptiveDraft, SpareDraft
 from src.wake_engine.agent import HuggingFaceLoRABackend
 from src.wake_engine.draft import DraftIndex
 from src.wake_engine.packed_generation import PackedModel, plan
@@ -24,6 +25,8 @@ class _Sequence:
     started: float = field(default_factory=time.perf_counter)
     table: BlockTable = field(default_factory=BlockTable)
     deferred: bool = False
+    transitions: dict[tuple[int, ...], int] | None = None
+    indexed: int = 0
 
     @property
     def length(self) -> int:
@@ -78,6 +81,7 @@ class ContinuousDecoder:
         drafts: DraftIndex | None = None,
     ) -> None:
         self.drafts = drafts
+        self.controller = drafts if isinstance(drafts, AdaptiveDraft) else None
         self.generation_path = generation_path
         self.batch_size = batch_size
         self.host_reads = self.forwards = self.joint_forwards = self.extra_steps = 0
@@ -294,11 +298,38 @@ class ContinuousDecoder:
             model.config._attn_implementation = prev_impl
 
     def _verify_drafts(
-        self, pool: PagePool, runner: PackedModel, drafts: DraftIndex, guesses: list[list[int]]
+        self,
+        pool: PagePool,
+        runner: PackedModel,
+        drafts: DraftIndex,
+        guesses: list[list[int]],
+        prompt_chunks: dict[int, list[int]] | None = None,
     ) -> dict[int, tuple[str, float, float]]:
-        """Benchmark-only. Consume target scores up to the first mismatch per row."""
-        chunks = [[r.output[-1], *g] for r, g in zip(self.rows, guesses, strict=True)]
-        scores, captured = runner.verify(plan(pool, self.rows, chunks, False), sum(map(len, chunks)))
+        """Consume up to the first mismatch. Private drafts exclude EOS by construction."""
+        prompts = prompt_chunks or {}
+        chunks = [
+            prompts[i] if i in prompts else [r.output[-1], *g]
+            for i, (r, g) in enumerate(zip(self.rows, guesses, strict=True))
+        ]
+        if prompts and (not isinstance(drafts, SpareDraft) or self.eos or self.penalty != 1):
+            raise ValueError("Joint verification is restricted to synthetic greedy trials")
+        positions = sum(map(len, chunks))
+        start = time.perf_counter_ns()
+        histories = None
+        if self.penalty != 1:
+            histories = [
+                r.prompt + r.output + guess[:j]
+                for r, guess in zip(self.rows, guesses, strict=True)
+                for j in range(1 + len(guess))
+            ]
+        scores, captured = runner.verify(plan(pool, self.rows, chunks, False), positions, histories)
+        if prompts and isinstance(drafts, SpareDraft):
+            drafts.counts["spare_calls"] += 1
+            drafts.counts["spare_us"] += (time.perf_counter_ns() - start) // 1000
+        elif self.controller is not None:
+            self.controller.update_clock(
+                positions, 1, (time.perf_counter_ns() - start) // 1000, bool(captured)
+            )
         self.forwards += 1
         self.host_reads += 1
         self.graph_replays += 1
@@ -309,10 +340,26 @@ class ContinuousDecoder:
         ids = {}
         offset = 0
         for i, (row, guess) in enumerate(zip(self.rows, guesses, strict=True)):
+            if i in prompts:
+                offset += len(chunks[i])
+                if pool.prefix_caching:
+                    pool.commit_prefix_pages(row.table, row.prompt)
+                if row.table.length < len(row.prompt):
+                    self.partial_chunks += 1
+                    continue
+                done = self._consume([row], [scores[offset - 1]])
+                if done:
+                    finished[i] = done[0]
+                    ids[i] = self.completed_ids[0]
+                continue
             width = len(guess) + 1
             picks = scores[offset : offset + width]
             offset += width
             take = drafts.confirmed(guess, picks)
+            if prompts and isinstance(drafts, SpareDraft):
+                drafts.counts["spare_accepted"] += take - 1
+            if self.controller is not None:
+                self.controller.learn(i, guess, take)
             pool.trim_uncommitted(row.table, row.table.length - width + take)
             for pick in picks[:take]:
                 done = self._consume([row], [pick])
@@ -333,10 +380,15 @@ class ContinuousDecoder:
         adaptive = self.generation_path == "adaptive"
         drafts = self.drafts
         if drafts is not None:
-            if self.eos or self.penalty != 1 or not adaptive:
+            private = self.controller is not None and self.controller.private
+            if not adaptive or (not private and (self.eos or self.penalty != 1)):
                 raise ValueError("Draft experiments require fixed-length greedy generation")
             if active and not pending:
-                guesses = [drafts.propose(r.output, r.limit - len(r.output)) for r in self.rows]
+                guesses = (
+                    self.controller.select(self.rows, self.prefill_budget)
+                    if self.controller is not None
+                    else [drafts.propose(r.output, r.limit - len(r.output)) for r in self.rows]
+                )
                 count = sum(map(len, guesses))
                 if count and count + len(active) <= self.prefill_budget:
                     return self._verify_drafts(pool, runner, drafts, guesses)
@@ -382,12 +434,21 @@ class ContinuousDecoder:
         if active and not pending and self.generation_path != "packed":
             # Never delay a known length boundary. Process an EOS immediately
             # on readback and discard later private, uncommitted positions.
-            cap = 4
+            cap = self.controller.window if self.controller is not None else 4
             if adaptive and len(active) < self.batch_size:
                 cap = 2 if len(active) == 1 else 1
             depth = min(cap, min(r.limit - len(r.output) for r in self.rows))
         joint = bool(active and pending and self.generation_path in ("joint", "adaptive"))
         self.joint_forwards += int(joint)
+        if joint and isinstance(drafts, SpareDraft) and len(chunks) == len(self.rows):
+            occupied = sum(map(len, chunks.values()))
+            slots = min(((occupied + 15) // 16) * 16, 64, self.prefill_budget) - occupied
+            if slots > 0:
+                proposals = drafts.spare(self.rows, slots)
+                if any(proposals):
+                    return self._verify_drafts(
+                        pool, runner, drafts, proposals, {i: chunks[i] for i in pending}
+                    )
         groups = [active + pending] if joint else [active, pending]
         finished: dict[int, tuple[str, float, float]] = {}
         ids: dict[int, tuple[int, ...]] = {}
@@ -396,11 +457,16 @@ class ContinuousDecoder:
                 continue
             decode = not joint and indices is active
             rows = [self.rows[i] for i in indices]
+            tick = time.perf_counter_ns() if self.controller is not None else 0
             packets = [plan(pool, rows, [chunks[i] for i in indices], decode)]
             for _ in range(1, depth):
                 # IDs are overwritten by the previous GPU winner before replay.
                 packets.append(plan(pool, rows, [[0] for _ in rows], True))
             sampled, captures = runner.execute(packets, rows, self.pad)
+            if decode and self.controller is not None:
+                self.controller.update_clock(
+                    0, depth, (time.perf_counter_ns() - tick) // 1000, bool(captures)
+                )
             self.graph_captures += captures
             self.graph_replays += depth
             self.forwards += depth

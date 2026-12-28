@@ -28,6 +28,7 @@ api:
   prefix_caching: ${WS_PREFIX_CACHING:-false}
   mixed_output_limits: ${WS_MIXED_OUTPUT_LIMITS:-true}
   decode_cuda_graphs: ${WS_DECODE_CUDA_GRAPHS:-false}
+  request_speculation: ${WS_REQUEST_SPECULATION:-false}
   generation_path: ${WS_GENERATION_PATH:-standard}
   batch_size: 8
   batch_token_budget: 4096

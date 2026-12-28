@@ -128,6 +128,7 @@ class APIConfig(BaseModel):
     prefix_caching: bool = False
     mixed_output_limits: bool = True
     decode_cuda_graphs: bool = False
+    request_speculation: bool = False
     generation_path: Literal["standard", "packed", "window", "joint", "adaptive"] = "standard"
     system_prompt: str = ""
     batch_size: int = Field(default=0, ge=0, le=32)
@@ -152,6 +153,8 @@ class APIConfig(BaseModel):
             raise ValueError("Prefix caching requires kv_page_size")
         if self.decode_cuda_graphs and (not self.prefix_caching or self.paged_attention_backend != "triton"):
             raise ValueError("CUDA graphs require a retained prefix pool and the explicit Triton backend")
+        if self.request_speculation and self.generation_path != "adaptive":
+            raise ValueError("Request-local speculation requires the adaptive packed path")
         if self.generation_path != "standard" and (
             not self.decode_cuda_graphs
             or self.kv_page_size != 16

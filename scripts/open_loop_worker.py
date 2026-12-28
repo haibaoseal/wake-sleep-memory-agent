@@ -34,11 +34,19 @@ class Wake:
     def __init__(self, model, variant):
         from src.api.inference import InferenceScheduler
         from src.config import APIConfig
+        from src.wake_engine.adaptive_draft import AdaptiveDraft, SpareDraft
         from src.wake_engine.agent import HuggingFaceLoRABackend
         from src.wake_engine.continuous import ContinuousDecoder
         from src.wake_engine.draft import DraftIndex
 
-        self.drafts = DraftIndex() if variant == "verified" else None
+        self.controller = (
+            AdaptiveDraft(fixed=variant == "always7", private=variant == "private")
+            if variant in ("always7", "dynamic", "private")
+            else None
+        )
+        if variant == "spare":
+            self.controller = SpareDraft()
+        self.drafts = self.controller or (DraftIndex() if variant == "verified" else None)
         if self.drafts is not None:
             variant = "adaptive"
         self.backend = HuggingFaceLoRABackend(model, load_in_4bit=False, temperature=0.0)
@@ -88,6 +96,8 @@ class Wake:
             counters.update(
                 draft_calls=self.drafts.calls, proposed=self.drafts.proposed, accepted=self.drafts.accepted
             )
+        if self.controller is not None:
+            counters.update(self.controller.stats())
         return counters
 
     async def reset(self):
@@ -101,7 +111,9 @@ class Wake:
         if pool is not None:
             assert not pool.used
             pool.clear_cache()
-        if self.drafts is not None:
+        if self.controller is not None:
+            self.controller.reset()
+        elif self.drafts is not None:
             self.drafts.edges.clear()
 
     def shutdown(self):
@@ -129,7 +141,7 @@ class SuffixReset:
 
 
 class Vllm:
-    def __init__(self, model, suffix=False):
+    def __init__(self, model, suffix=0):
         from vllm.engine.arg_utils import AsyncEngineArgs
         from vllm.v1.engine.async_llm import AsyncLLM
 
@@ -137,7 +149,7 @@ class Vllm:
         opts = {}
         if suffix:
             opts.update(
-                speculative_config={"method": "suffix", "num_speculative_tokens": 3},
+                speculative_config={"method": "suffix", "num_speculative_tokens": suffix},
                 worker_extension_cls="scripts.open_loop_worker.SuffixReset",
             )
         self.engine = AsyncLLM.from_engine_args(
@@ -201,7 +213,9 @@ def service(model, variant):
     @asynccontextmanager
     async def lifespan(app):
         engine = (
-            Vllm(model, suffix=variant == "suffix") if variant in ("vllm", "suffix") else Wake(model, variant)
+            Vllm(model, suffix={"vllm": 0, "suffix": 3, "suffix7": 7}[variant])
+            if variant in ("vllm", "suffix", "suffix7")
+            else Wake(model, variant)
         )
         app.state.engine = engine
         try:
@@ -214,7 +228,7 @@ def service(model, variant):
     @app.get("/stats")
     async def stats():
         counters = app.state.engine.stats()
-        if variant == "suffix":
+        if variant in ("suffix", "suffix7"):
             sizes = await app.state.engine.engine.collective_rpc("benchmark_suffix_size")
             counters["suffix_histories"] = sizes[0]
         return {
@@ -223,7 +237,7 @@ def service(model, variant):
             "versions": {
                 p: version(p)
                 for p in ("torch", "triton", "transformers", "uvicorn", "fastapi")
-                + (("vllm",) if variant in ("vllm", "suffix") else ())
+                + (("vllm",) if variant in ("vllm", "suffix", "suffix7") else ())
             },
         }
 
@@ -253,6 +267,7 @@ def main():
         "--engine",
         choices=[
             "suffix",
+            "suffix7",
             "vllm",
             "stock",
             "mixed",
@@ -262,6 +277,10 @@ def main():
             "joint",
             "adaptive",
             "verified",
+            "always7",
+            "spare",
+            "dynamic",
+            "private",
         ],
         required=True,
     )
