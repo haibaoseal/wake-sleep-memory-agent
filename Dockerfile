@@ -27,13 +27,15 @@ ARG FLAVOR
 
 WORKDIR /app
 RUN groupadd --system app && useradd --system --gid app --create-home app && \
-    mkdir -p /var/lib/wake-sleep && chown -R app:app /var/lib/wake-sleep
+    mkdir -p /var/lib/wake-sleep /app/data /app/outputs && \
+    chown app:app /var/lib/wake-sleep /app/data /app/outputs
 
 COPY pyproject.toml constraints.txt README.md ./
 COPY configs/ configs/
 COPY src/ src/
 COPY scripts/ scripts/
-COPY third_party/ third_party/
+COPY evals/regression_v1.jsonl evals/regression_v1.jsonl
+COPY third_party/MemoryAgentBench/utils/*.py third_party/MemoryAgentBench/utils/
 
 RUN if [ "$FLAVOR" = "gpu" ]; then \
       python -m pip install --no-cache-dir -e ".[service,train,benchmark-data]" -c constraints.txt; \

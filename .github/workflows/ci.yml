@@ -26,12 +26,8 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
 
-      - name: Fetch MemoryAgentBench reference evaluator
-        run: |
-          if [ ! -f third_party/MemoryAgentBench/utils/eval_other_utils.py ]; then
-            rm -rf third_party/MemoryAgentBench
-            git clone --depth 1 https://github.com/HUST-AI-HYZ/MemoryAgentBench.git third_party/MemoryAgentBench
-          fi
+      - name: Fetch tracked evaluator revision
+        run: git submodule update --init --depth 1 -- third_party/MemoryAgentBench
 
       - name: Install dependencies
         run: python -m pip install -e ".[dev,service]" -c constraints.txt
@@ -56,6 +52,38 @@ jobs:
           python -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
           python -m pip install transformers==4.49.0
           HF_HUB_OFFLINE=1 python -m pytest -q tests/test_continuous_batching.py
+
+  container:
+    name: CPU image / offline non-root smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: git submodule update --init --depth 1 -- third_party/MemoryAgentBench
+      - name: Build and exercise packaged console and writable stores
+        run: |
+          docker build --build-arg FLAVOR=cpu -t wake-local:ci .
+          docker run --rm -i --network none wake-local:ci python - <<'PY'
+          import os
+          from pathlib import Path
+          from fastapi.testclient import TestClient
+          from src.api.server import app
+          assert os.getuid() != 0
+          assert os.access("outputs", os.W_OK)
+          assert Path("evals/regression_v1.jsonl").is_file()
+          with TestClient(app) as c:
+              for path in ("/readyz", "/console", "/console/style.css", "/console/app.js", "/console/bench.json"):
+                  assert c.get(path).status_code == 200, path
+              assert c.get("/v1/ops/summary").json()["backend"] == "mock"
+              data = {"entity_key": "relay", "text": "relay: A17", "fact_value": "A17"}
+              assert c.post("/v1/wake/ingest", json=data).json()["inserted_ids"]
+              assert c.post("/v1/wake/query", json={"question": "relay?"}).status_code == 200
+              assert c.get("/v1/ops/summary").json()["queries"]["queries"] == 1
+          PY
 
   report-consistency:
     name: report-consistency

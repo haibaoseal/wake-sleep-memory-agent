@@ -1,0 +1,22 @@
+# Allow only application files and the reference material needed by the service.
+**
+!Dockerfile
+!README.md
+!pyproject.toml
+!constraints.txt
+!src/**/*.py
+!src/api/ui/index.html
+!src/api/ui/app.js
+!src/api/ui/style.css
+!src/api/ui/bench.json
+!scripts/**/*.py
+!configs/default.yaml
+!configs/local-qwen.yaml
+!configs/local-qwen15b.yaml
+!evals/regression_v1.jsonl
+!third_party/MemoryAgentBench/utils/*.py
+**/.git
+**/__pycache__
+**/.env*
+**/*.db
+**/*.pyc

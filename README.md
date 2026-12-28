@@ -59,10 +59,14 @@ User Question                                        ACTIVE Memories + Non-Test 
 
 ### 1. Local Setup & CI Verification (No GPU Required)
 
+Use a Git checkout. The service loads the reference prompt templates even with the mock backend. Initialize the tracked evaluator revision before the first start or container build. Run commands at the repository root. If using the wheel elsewhere, set `project.third_party_mab_dir` in the YAML selected by `WAKE_SLEEP_CONFIG` to the evaluator's absolute path and provide the regression dataset. Those third-party sources and evaluation fixtures are external to the wheel.
+
 ```bash
-cp .env.example .env
-uv venv .venv
-uv pip install --python .venv/Scripts/python.exe -e ".[dev,service]" -c constraints.txt
+git submodule update --init --depth 1 -- third_party/MemoryAgentBench
+python -m venv .venv
+# On Windows PowerShell replace the next line with .\.venv\Scripts\Activate.ps1
+source .venv/bin/activate
+python -m pip install -e ".[dev,service]" -c constraints.txt
 
 # Runs lint, type checks, tests, simulated integration checks and report verification.
 python tasks.py ci
@@ -155,7 +159,8 @@ python -m scripts.run_triton_serving_suite --models-dir ./models --out-dir outpu
 
 ```bash
 # CPU container (optional GPU build: --build-arg FLAVOR=gpu)
-docker build -t wake-sleep-agent:cpu . && docker run -p 8080:8080 wake-sleep-agent:cpu
+docker build -t wake-sleep-agent:cpu .
+docker run --rm -p 127.0.0.1:8080:8080 wake-sleep-agent:cpu
 
 # Regenerate docs/RESULTS.md and verify report consistency
 python -m scripts.build_results && python scripts/verify_report_consistency.py
