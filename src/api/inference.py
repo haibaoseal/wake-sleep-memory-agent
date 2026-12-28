@@ -16,6 +16,7 @@ from src.wake_engine.adaptive_draft import AdaptiveDraft
 from src.wake_engine.agent import BaseInferenceBackend, HuggingFaceLoRABackend
 from src.wake_engine.continuous import ContinuousDecoder
 from src.wake_engine.draft import DraftIndex
+from src.wake_engine.neural_draft import NeuralDraft
 from src.wake_engine.paged_kv import PagePool
 
 Generation = tuple[str, float, float]
@@ -42,7 +43,13 @@ class InferenceScheduler:
         config: APIConfig,
         *,
         benchmark_drafts: DraftIndex | None = None,
+        assistant: NeuralDraft | None = None,
     ) -> None:
+        if assistant is not None and (
+            not config.isolated_graphs or config.request_speculation or benchmark_drafts is not None
+        ):
+            raise ValueError("Neural assistance requires isolated graphs without other proposers")
+        self._assistant = assistant
         if config.request_speculation and benchmark_drafts is not None:
             raise ValueError("Request-local speculation cannot share a benchmark index")
         self._benchmark_drafts = benchmark_drafts
@@ -166,6 +173,8 @@ class InferenceScheduler:
             )
 
     def _reset_pool(self) -> None:
+        if self._assistant is not None:
+            self._assistant.purge()
         if self._pool is not None:
             self._pool.clear_cache()
             self._pool.graphs.clear()
@@ -274,11 +283,13 @@ class InferenceScheduler:
         size = self.config.kv_page_size
         if not size:
             return None
-        if not self.config.prefix_caching:
+        if not (self.config.prefix_caching or self.config.isolated_graphs):
             return PagePool(self.config.batch_token_budget, size, prefix_caching=False)
         if self._pool is None or self._pool_backend is not backend:
             self._reset_pool()
-            self._pool = PagePool(self.config.batch_token_budget, size, prefix_caching=True)
+            self._pool = PagePool(
+                self.config.batch_token_budget, size, prefix_caching=self.config.prefix_caching
+            )
             self._pool_backend = backend
         return self._pool
 
@@ -296,6 +307,7 @@ class InferenceScheduler:
             generation_path=self.config.generation_path,
             batch_size=self.config.batch_size,
             drafts=private or self._benchmark_drafts,
+            assistant=self._assistant,
         )
         failed = False
         try:
@@ -304,7 +316,11 @@ class InferenceScheduler:
             failed = True
             raise
         finally:
-            keep_cached = bool(pool is not None and pool.prefix_caching and not failed)
+            keep_cached = bool(
+                pool is not None and (pool.prefix_caching or self.config.isolated_graphs) and not failed
+            )
+            if failed and self._assistant is not None:
+                self._assistant.purge()
             decoder.close(drop_pool=not keep_cached)
             if not keep_cached and pool is self._pool:
                 self._pool = None
@@ -337,9 +353,12 @@ class InferenceScheduler:
             with self._condition:
                 self._active = len(batch)
                 self._iterations += 1
-                if decoder.controller is not None:
+                if decoder.controller is not None or decoder.assistant is not None:
                     age = 1000 * (time.perf_counter() - self._queue[0].arrival) if self._queue else 0.0
-                    decoder.controller.backlog(len(self._queue), age)
+                    if decoder.controller is not None:
+                        decoder.controller.backlog(len(self._queue), age)
+                    elif decoder.assistant is not None:
+                        decoder.assistant.policy.backlog(len(self._queue), age)
             done = decoder.step([(q.tokens, q.limit) for q in new])
             if pool:
                 with self._condition:

@@ -141,12 +141,22 @@ class SuffixReset:
 
 
 class Vllm:
-    def __init__(self, model, suffix=0):
+    def __init__(self, model, suffix=0, *, isolated=False, assistant=None, depth=0):
         from vllm.engine.arg_utils import AsyncEngineArgs
         from vllm.v1.engine.async_llm import AsyncLLM
 
         self.suffix = suffix
+        self.isolated = isolated
+        self.depth = depth
         opts = {}
+        if depth:
+            if not assistant or suffix or not isolated:
+                raise ValueError("Invalid model-assisted benchmark")
+            opts["speculative_config"] = {
+                "model": assistant,
+                "method": "draft_model",
+                "num_speculative_tokens": depth,
+            }
         if suffix:
             opts.update(
                 speculative_config={"method": "suffix", "num_speculative_tokens": suffix},
@@ -161,13 +171,13 @@ class Vllm:
                 max_num_batched_tokens=PREFILL,
                 block_size=BLOCK,
                 enable_chunked_prefill=True,
-                enable_prefix_caching=True,
+                enable_prefix_caching=not isolated,
                 generation_config="vllm",
                 enforce_eager=False,
                 seed=0,
-                kv_cache_memory_bytes=KV_BYTES,
+                kv_cache_memory_bytes=KV_BYTES + (POOL * 24 * 2 * 2 * 64 * 2 if depth else 0),
                 gpu_memory_utilization=0.65,
-                disable_log_stats=True,
+                disable_log_stats=not isolated,
                 trust_remote_code=False,
                 **opts,
             )
@@ -203,19 +213,34 @@ class Vllm:
                 raise RuntimeError("Expected exactly one cleared suffix cache")
 
     def stats(self):
-        return {"cached_tokens": self.hits}
+        counts = {"cached_tokens": self.hits}
+        if self.depth:
+            from prometheus_client import REGISTRY
+
+            for name, key in (
+                ("drafts", "calls"),
+                ("draft_tokens", "proposed"),
+                ("accepted_tokens", "accepted"),
+            ):
+                counter = f"vllm:spec_decode_num_{name}_total"
+                counts[key] = sum(s.value for m in REGISTRY.collect() for s in m.samples if s.name == counter)
+        return counts
 
     def shutdown(self):
         self.engine.shutdown()
 
 
-def service(model, variant):
+def service(model, variant, *, factory=None, reference=False):
     @asynccontextmanager
     async def lifespan(app):
         engine = (
-            Vllm(model, suffix={"vllm": 0, "suffix": 3, "suffix7": 7}[variant])
-            if variant in ("vllm", "suffix", "suffix7")
-            else Wake(model, variant)
+            factory()
+            if factory is not None
+            else (
+                Vllm(model, suffix={"vllm": 0, "suffix": 3, "suffix7": 7}[variant])
+                if variant in ("vllm", "suffix", "suffix7")
+                else Wake(model, variant)
+            )
         )
         app.state.engine = engine
         try:
@@ -237,7 +262,7 @@ def service(model, variant):
             "versions": {
                 p: version(p)
                 for p in ("torch", "triton", "transformers", "uvicorn", "fastapi")
-                + (("vllm",) if variant in ("vllm", "suffix", "suffix7") else ())
+                + (("vllm",) if reference or variant in ("vllm", "suffix", "suffix7") else ())
             },
         }
 

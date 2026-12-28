@@ -1,0 +1,56 @@
+"""Benchmark-only injection of a frozen assistant into the real scheduler."""
+
+from scripts.open_loop_worker import BATCH, BLOCK, POOL, PREFILL, Wake
+from src.api.inference import InferenceScheduler
+from src.config import APIConfig
+from src.wake_engine.agent import HuggingFaceLoRABackend
+from src.wake_engine.continuous import ContinuousDecoder
+from src.wake_engine.horizon import Horizon
+from src.wake_engine.neural_draft import NeuralDraft
+from src.wake_engine.packed_generation import PackedModel
+
+
+class IsolatedWake(Wake):
+    def __init__(self, model, draft, arm):
+        self.drafts = self.controller = self.assistant = None
+        self.backend = HuggingFaceLoRABackend(model, load_in_4bit=False, temperature=0.0)
+        cfg = self.backend.model.generation_config
+        cfg.eos_token_id = []
+        cfg.repetition_penalty = 1.0
+        if not ContinuousDecoder.supported(self.backend) or not PackedModel.supports(self.backend.model):
+            raise RuntimeError("Need unmodified local BF16 Qwen2 on GPU")
+        if arm != "direct":
+            aux = HuggingFaceLoRABackend(draft, load_in_4bit=False, temperature=0.0)
+            if aux.tokenizer.get_vocab() != self.backend.tokenizer.get_vocab():
+                raise ValueError("Token ID mismatch")
+            self.assistant = NeuralDraft(aux.model, Horizon(fixed=arm == "fixed2", detect=arm == "device"))
+        settings = APIConfig(
+            continuous_batching=True,
+            kv_page_size=BLOCK,
+            batch_size=BATCH,
+            batch_token_budget=POOL,
+            batch_wait_ms=0,
+            max_inflight=128,
+            prefix_caching=False,
+            isolated_graphs=True,
+            prefill_chunk_tokens=PREFILL,
+            mixed_output_limits=True,
+            decode_cuda_graphs=True,
+            generation_path="adaptive",
+            paged_attention_backend="triton",
+            queue_timeout_ms=120000,
+        )
+        self.queue = InferenceScheduler(self.backend, settings, assistant=self.assistant)
+
+    def stats(self):
+        values = super().stats()
+        if self.assistant:
+            values.update(self.assistant.policy.stats())
+        return values
+
+    async def reset(self):
+        await super().reset()
+        if self.queue.snapshot()["cached_pages"]:
+            raise RuntimeError("Unexpected KV prefix reuse")
+        if self.assistant:
+            self.assistant.policy.reset()

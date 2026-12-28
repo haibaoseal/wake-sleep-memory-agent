@@ -32,7 +32,9 @@ class Shape:
         return 0 if self.splits else self.size // TILE + MAX_ROWS - 1
 
 
-def plan(pool: Any, group: list[Any], chunks: list[list[int]], decode: bool) -> tuple[Shape, list[int]]:
+def plan(
+    pool: Any, group: list[Any], chunks: list[list[int]], decode: bool, *, reserved: bool = False
+) -> tuple[Shape, list[int]]:
     """Flatten ragged rows. Tail padding belongs to no sequence and has slot -1."""
     n = len(group)
     count = sum(map(len, chunks))
@@ -54,7 +56,13 @@ def plan(pool: Any, group: list[Any], chunks: list[list[int]], decode: bool) -> 
         start = table.length
         if start + len(ch) > PAGE * MAX_PAGES:
             raise ValueError("Packed generation context exceeded")
-        pool.extend(table, len(ch))
+        if reserved:
+            # A temporary draft cursor borrows the same privately owned page numbers.
+            if start < 0 or start + len(ch) > PAGE * len(table.pages):
+                raise ValueError("Assistant exceeded reserved pages")
+            table.length += len(ch)
+        else:
+            pool.extend(table, len(ch))
         for j in range(0, len(ch), TILE):
             if not decode:
                 tiles.extend((i, len(ids) + j, start + j, min(TILE, len(ch) - j)))
@@ -255,6 +263,35 @@ class PackedModel:
         current.wait_stream(self.stream)
         host = torch.empty((4, inputs.numel()), device="cpu", dtype=torch.int32, pin_memory=True)
         return _Graph(graph, inputs, output, host)
+
+    def replay_packet(
+        self, packet: tuple[Shape, list[int]], stage: int, depth: int = 0, proposals: Any = None
+    ) -> tuple[Any, int]:
+        """Chain assistant/target graphs on one stream without an intermediate host read."""
+        import torch
+
+        shape, data = packet
+        if self.penalty != 1 or shape.splits or not 0 <= stage <= 3:
+            raise ValueError("Neural replay requires packed greedy inputs")
+        if depth:
+            shape = replace(shape, verify=True)
+        entry = self.graphs.get(shape)
+        cpu = torch.tensor(data, dtype=torch.int32, device="cpu")
+        cold = int(entry is None)
+        if entry is None:
+            entry = self._capture(shape, cpu.to(self.device))
+            self.graphs[shape] = entry
+        else:
+            entry.staging[stage].copy_(cpu)
+            entry.inputs.copy_(entry.staging[stage], non_blocking=True)
+        if proposals is not None:
+            rows = len(proposals)
+            if depth:
+                entry.inputs[: rows * (depth + 1)].view(rows, depth + 1)[:, 1:].copy_(proposals)
+            else:
+                entry.inputs[:rows].copy_(proposals)
+        entry.graph.replay()
+        return entry.outputs, cold
 
     def verify(
         self, packet: tuple[Shape, list[int]], count: int, histories: list[list[int]] | None = None

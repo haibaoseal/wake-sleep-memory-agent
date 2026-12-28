@@ -10,6 +10,7 @@ from typing import Any
 from src.wake_engine.adaptive_draft import AdaptiveDraft, SpareDraft
 from src.wake_engine.agent import HuggingFaceLoRABackend
 from src.wake_engine.draft import DraftIndex
+from src.wake_engine.neural_draft import NeuralDraft
 from src.wake_engine.packed_generation import PackedModel, plan
 from src.wake_engine.paged_kv import BlockTable, PagedStep, PagePool
 from src.wake_engine.triton_paged_attn import register_triton_paged_attention, triton_available
@@ -27,6 +28,7 @@ class _Sequence:
     deferred: bool = False
     transitions: dict[tuple[int, ...], int] | None = None
     indexed: int = 0
+    draft_upto: int = 0
 
     @property
     def length(self) -> int:
@@ -79,7 +81,9 @@ class ContinuousDecoder:
         generation_path: str = "standard",
         batch_size: int = 8,
         drafts: DraftIndex | None = None,
+        assistant: NeuralDraft | None = None,
     ) -> None:
+        self.assistant = assistant
         self.drafts = drafts
         self.controller = drafts if isinstance(drafts, AdaptiveDraft) else None
         self.generation_path = generation_path
@@ -373,12 +377,43 @@ class ContinuousDecoder:
             pool.release(self.rows.pop(i).table)
         return finished
 
+    def _assisted(
+        self, pool: PagePool, runner: PackedModel, assistant: NeuralDraft, depth: int
+    ) -> dict[int, tuple[str, float, float]]:
+        winners, cold = assistant.run(self.rows, pool, runner, depth)
+        self.graph_captures += cold
+        self.graph_replays += 1
+        self.forwards += 1
+        self.host_reads += 1
+        self.triton_prefill_calls += self.backend.model.config.num_hidden_layers
+        finished = {}
+        ids = {}
+        for i, (row, picks) in enumerate(zip(self.rows, winners, strict=True)):
+            for pick in picks:
+                done = self._consume([row], [pick])
+                if done:
+                    finished[i] = done[0]
+                    ids[i] = self.completed_ids[0]
+                    break
+        self.completed_ids = ids
+        for i in sorted(finished, reverse=True):
+            pool.release(self.rows.pop(i).table)
+        return finished
+
     def _packed_advance(self, pool: PagePool, runner: PackedModel) -> dict[int, tuple[str, float, float]]:
         """Use one token budget, including decode work. Never reorder the FIFO."""
         active = [i for i, r in enumerate(self.rows) if r.output]
         pending = [i for i, r in enumerate(self.rows) if not r.output]
         adaptive = self.generation_path == "adaptive"
         drafts = self.drafts
+        if self.assistant is not None:
+            if not adaptive or drafts is not None or self.eos or self.penalty != 1:
+                raise ValueError("Neural benchmark requires isolated fixed-length greedy generation")
+            self.assistant.reserve(pool, runner)
+            if active and not pending:
+                horizon = self.assistant.depth(self.rows, self.prefill_budget, pool)
+                if horizon:
+                    return self._assisted(pool, runner, self.assistant, horizon)
         if drafts is not None:
             private = self.controller is not None and self.controller.private
             if not adaptive or (not private and (self.eos or self.penalty != 1)):
@@ -457,12 +492,14 @@ class ContinuousDecoder:
                 continue
             decode = not joint and indices is active
             rows = [self.rows[i] for i in indices]
-            tick = time.perf_counter_ns() if self.controller is not None else 0
+            tick = time.perf_counter_ns() if self.controller is not None or self.assistant is not None else 0
             packets = [plan(pool, rows, [chunks[i] for i in indices], decode)]
             for _ in range(1, depth):
                 # IDs are overwritten by the previous GPU winner before replay.
                 packets.append(plan(pool, rows, [[0] for _ in rows], True))
             sampled, captures = runner.execute(packets, rows, self.pad)
+            if decode and self.assistant is not None:
+                self.assistant.policy.clock(0, (time.perf_counter_ns() - tick) // 1000, depth, bool(captures))
             if decode and self.controller is not None:
                 self.controller.update_clock(
                     0, depth, (time.perf_counter_ns() - tick) // 1000, bool(captures)

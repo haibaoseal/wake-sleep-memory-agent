@@ -104,3 +104,5 @@ jobs:
           python -m scripts.report_open_loop --report reports/perf/route_sweep.json
           python -m scripts.report_generation
           python -m scripts.report_adaptive
+          python -m scripts.report_isolated
+          python -m scripts.report_isolated --replication --report reports/perf/replication.json
