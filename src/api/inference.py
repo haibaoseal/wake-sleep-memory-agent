@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from src.config import APIConfig
 from src.wake_engine.agent import BaseInferenceBackend, HuggingFaceLoRABackend
 from src.wake_engine.continuous import ContinuousDecoder
+from src.wake_engine.draft import DraftIndex
 from src.wake_engine.paged_kv import PagePool
 
 Generation = tuple[str, float, float]
@@ -34,7 +35,14 @@ class _Pending:
 class InferenceScheduler:
     """One GPU worker per service, including across live LoRA version changes."""
 
-    def __init__(self, backend: HuggingFaceLoRABackend, config: APIConfig) -> None:
+    def __init__(
+        self,
+        backend: HuggingFaceLoRABackend,
+        config: APIConfig,
+        *,
+        benchmark_drafts: DraftIndex | None = None,
+    ) -> None:
+        self._benchmark_drafts = benchmark_drafts
         if not config.batch_size:
             raise ValueError("Inference scheduler requires a positive batch size")
         self.config = config
@@ -53,6 +61,9 @@ class InferenceScheduler:
         self._prefix_queries = self._prefix_hits = self._prefix_cached_tokens = self._prefix_evictions = 0
         self._triton_decode_calls = self._triton_prefill_calls = 0
         self._graph_captures = self._graph_replays = 0
+        self._step_counts = dict.fromkeys(
+            ("host_reads", "forwards", "joint_forwards", "extra_steps", "waiting_prefixes", "discarded"), 0
+        )
         self._iterations = self._refills = self._active = self._fallbacks = 0
         self._pool: PagePool | None = None
         self._pool_backend: HuggingFaceLoRABackend | None = None
@@ -146,12 +157,14 @@ class InferenceScheduler:
                 f"ws_inference_rejected_total {self._rejected}\n"
                 f"ws_inference_expired_total {self._expired}\n"
                 f"ws_inference_failed_batches_total {self._failed}\n"
+                + "".join(f"ws_inference_{k}_total {v}\n" for k, v in self._step_counts.items())
             )
 
     def _reset_pool(self) -> None:
         if self._pool is not None:
             self._pool.clear_cache()
             self._pool.graphs.clear()
+            self._pool.packed_model = None
             self._pool.storage = None
             self._pool = None
             self._pool_backend = None
@@ -165,9 +178,7 @@ class InferenceScheduler:
             if self.config.system_prompt:
                 messages.append({"role": "system", "content": self.config.system_prompt})
             messages.append({"role": "user", "content": prompt})
-            prompt = self.tokenizer.apply_chat_template(
-                messages, tokenize=False, add_generation_prompt=True
-            )
+            prompt = self.tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
         elif self.config.system_prompt:
             prompt = f"{self.config.system_prompt}\n\n{prompt}"
         return self.submit_tokens(backend, self.tokenizer.encode(prompt), limit)
@@ -178,6 +189,8 @@ class InferenceScheduler:
             raise ValueError("Empty prompt or invalid output limit")
         window = getattr(backend.model.config, "max_position_embeddings", None)
         budget = self.config.batch_token_budget
+        if self.config.generation_path != "standard":
+            window = min(window or budget, 2048)
         if len(tokens) + limit > min(window or budget, budget):
             raise HTTPException(413, "Prompt plus generation exceeds the serving token budget")
         item = _Pending(backend, tokens.copy(), limit)
@@ -274,6 +287,9 @@ class InferenceScheduler:
             self.config.prefill_chunk_tokens,
             paged_attention_backend=self.config.paged_attention_backend,
             decode_cuda_graphs=self.config.decode_cuda_graphs,
+            generation_path=self.config.generation_path,
+            batch_size=self.config.batch_size,
+            drafts=self._benchmark_drafts,
         )
         failed = False
         try:
@@ -303,6 +319,7 @@ class InferenceScheduler:
         steps = partial = interleaved = tokens = 0
         t_dec = t_pre = 0
         captures = replays = 0
+        previous = dict.fromkeys(self._step_counts, 0)
         while batch:
             with self._condition:
                 self._active = len(batch)
@@ -324,6 +341,10 @@ class InferenceScheduler:
                     self._graph_captures += decoder.graph_captures - captures
                     self._graph_replays += decoder.graph_replays - replays
                     captures, replays = decoder.graph_captures, decoder.graph_replays
+                    for name, old in previous.items():
+                        value = getattr(decoder, name)
+                        self._step_counts[name] += value - old
+                        previous[name] = value
                     self._triton_prefill_calls += decoder.triton_prefill_calls - t_pre
                     self._chunks += decoder.prefill_steps - steps
                     self._partial += decoder.partial_chunks - partial

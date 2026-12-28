@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from src.wake_engine.agent import HuggingFaceLoRABackend
+from src.wake_engine.draft import DraftIndex
+from src.wake_engine.packed_generation import PackedModel, plan
 from src.wake_engine.paged_kv import BlockTable, PagedStep, PagePool
 from src.wake_engine.triton_paged_attn import register_triton_paged_attention, triton_available
 
@@ -21,6 +23,7 @@ class _Sequence:
     ttft_ms: float = 0.0
     started: float = field(default_factory=time.perf_counter)
     table: BlockTable = field(default_factory=BlockTable)
+    deferred: bool = False
 
     @property
     def length(self) -> int:
@@ -70,7 +73,15 @@ class ContinuousDecoder:
         prefill_budget: int = 0,
         paged_attention_backend: str = "auto",
         decode_cuda_graphs: bool = False,
+        generation_path: str = "standard",
+        batch_size: int = 8,
+        drafts: DraftIndex | None = None,
     ) -> None:
+        self.drafts = drafts
+        self.generation_path = generation_path
+        self.batch_size = batch_size
+        self.host_reads = self.forwards = self.joint_forwards = self.extra_steps = 0
+        self.waiting_prefixes = self.discarded = 0
         self.decode_cuda_graphs = decode_cuda_graphs
         self.graph_captures = self.graph_replays = 0
         self.pool = pool
@@ -208,6 +219,10 @@ class ContinuousDecoder:
         tokens = scores.argmax(dim=1, keepdim=True)
         logprobs = scores.log_softmax(dim=1).gather(1, tokens)
         chosen = torch.cat((tokens.float(), logprobs), dim=1).tolist()
+        self.host_reads += 1
+        return self._consume(rows, chosen)
+
+    def _consume(self, rows: list[_Sequence], chosen: list[Any]) -> dict[int, tuple[str, float, float]]:
         now = time.perf_counter()
 
         finished = {}
@@ -235,11 +250,13 @@ class ContinuousDecoder:
             if drop_pool:
                 self.pool.clear_cache()
                 self.pool.graphs.clear()
+                self.pool.packed_model = None
                 self.pool.storage = None
         self.cache = None
         self.rows.clear()
 
     def _run_paged_forward(self, model: Any, view: PagedStep, need_logits: bool) -> Any:
+        self.forwards += 1
         if self.decode_cuda_graphs and need_logits and view.use_triton and view.past:
             replay = view.pool.graphs.run(model, view, self._eager_forward)
             if replay is not None:
@@ -276,6 +293,148 @@ class ContinuousDecoder:
         finally:
             model.config._attn_implementation = prev_impl
 
+    def _verify_drafts(
+        self, pool: PagePool, runner: PackedModel, drafts: DraftIndex, guesses: list[list[int]]
+    ) -> dict[int, tuple[str, float, float]]:
+        """Benchmark-only. Consume target scores up to the first mismatch per row."""
+        chunks = [[r.output[-1], *g] for r, g in zip(self.rows, guesses, strict=True)]
+        scores, captured = runner.verify(plan(pool, self.rows, chunks, False), sum(map(len, chunks)))
+        self.forwards += 1
+        self.host_reads += 1
+        self.graph_replays += 1
+        self.graph_captures += captured
+        self.triton_prefill_calls += self.backend.model.config.num_hidden_layers
+        drafts.calls += 1
+        finished = {}
+        ids = {}
+        offset = 0
+        for i, (row, guess) in enumerate(zip(self.rows, guesses, strict=True)):
+            width = len(guess) + 1
+            picks = scores[offset : offset + width]
+            offset += width
+            take = drafts.confirmed(guess, picks)
+            pool.trim_uncommitted(row.table, row.table.length - width + take)
+            for pick in picks[:take]:
+                done = self._consume([row], [pick])
+                drafts.observe(row.output)
+                if done:
+                    finished[i] = done[0]
+                    ids[i] = self.completed_ids[0]
+                    break
+        self.completed_ids = ids
+        for i in sorted(finished, reverse=True):
+            pool.release(self.rows.pop(i).table)
+        return finished
+
+    def _packed_advance(self, pool: PagePool, runner: PackedModel) -> dict[int, tuple[str, float, float]]:
+        """Use one token budget, including decode work. Never reorder the FIFO."""
+        active = [i for i, r in enumerate(self.rows) if r.output]
+        pending = [i for i, r in enumerate(self.rows) if not r.output]
+        adaptive = self.generation_path == "adaptive"
+        drafts = self.drafts
+        if drafts is not None:
+            if self.eos or self.penalty != 1 or not adaptive:
+                raise ValueError("Draft experiments require fixed-length greedy generation")
+            if active and not pending:
+                guesses = [drafts.propose(r.output, r.limit - len(r.output)) for r in self.rows]
+                count = sum(map(len, guesses))
+                if count and count + len(active) <= self.prefill_budget:
+                    return self._verify_drafts(pool, runner, drafts, guesses)
+        if adaptive and pending and pool.prefix_caching:
+            # Wait at most one turn behind a cold row with the same first
+            # 128 tokens. Only committed complete KV pages may be reused.
+            leaders = set()
+            selected = []
+            for i in pending:
+                row = self.rows[i]
+                if row.deferred:
+                    row.deferred = False
+                    pool.match_prefix(row.table, row.prompt)
+                elif row.table.length == 0 and len(row.prompt) >= 128:
+                    prefix = tuple(row.prompt[:128])
+                    if prefix in leaders:
+                        row.deferred = True
+                        self.waiting_prefixes += 1
+                        continue
+                    leaders.add(prefix)
+                selected.append(i)
+            pending = selected
+        chunks = {i: [self.rows[i].output[-1]] for i in active}
+        budget = self.prefill_budget - len(active)
+        if adaptive and active:
+            budget = min(budget, 256)
+        if pending:
+            # Reuse the budget saved by earlier short rows. Each waiting
+            # row gets at least one token under the validated configuration.
+            for j, i in enumerate(pending):
+                row = self.rows[i]
+                start = row.table.length
+                take = budget // (len(pending) - j)
+                chunks[i] = row.prompt[start : start + take]
+                budget -= len(chunks[i])
+            used = sum(len(chunks[i]) for i in pending)
+            self.prefill_steps += 1
+            self.prefill_tokens += used
+            self.max_prefill_width = max(self.max_prefill_width, used)
+            self.interleaved += int(bool(active))
+
+        depth = 1
+        if active and not pending and self.generation_path != "packed":
+            # Never delay a known length boundary. Process an EOS immediately
+            # on readback and discard later private, uncommitted positions.
+            cap = 4
+            if adaptive and len(active) < self.batch_size:
+                cap = 2 if len(active) == 1 else 1
+            depth = min(cap, min(r.limit - len(r.output) for r in self.rows))
+        joint = bool(active and pending and self.generation_path in ("joint", "adaptive"))
+        self.joint_forwards += int(joint)
+        groups = [active + pending] if joint else [active, pending]
+        finished: dict[int, tuple[str, float, float]] = {}
+        ids: dict[int, tuple[int, ...]] = {}
+        for indices in groups:
+            if not indices:
+                continue
+            decode = not joint and indices is active
+            rows = [self.rows[i] for i in indices]
+            packets = [plan(pool, rows, [chunks[i] for i in indices], decode)]
+            for _ in range(1, depth):
+                # IDs are overwritten by the previous GPU winner before replay.
+                packets.append(plan(pool, rows, [[0] for _ in rows], True))
+            sampled, captures = runner.execute(packets, rows, self.pad)
+            self.graph_captures += captures
+            self.graph_replays += depth
+            self.forwards += depth
+            self.extra_steps += depth - 1
+            self.host_reads += 1
+            layers = self.backend.model.config.num_hidden_layers
+            if decode:
+                self.triton_decode_calls += layers * depth
+            else:
+                self.triton_prefill_calls += layers
+                if pool.prefix_caching:
+                    for i in indices:
+                        if i in pending:
+                            r = self.rows[i]
+                            pool.commit_prefix_pages(r.table, r.prompt)
+            ready = [j for j, r in enumerate(rows) if r.table.length >= len(r.prompt)]
+            self.partial_chunks += len(rows) - len(ready)
+            for step, picks in enumerate(sampled):
+                live = [j for j in ready if indices[j] not in finished]
+                self.completed_ids.clear()
+                done = self._consume([rows[j] for j in live], [picks[j] for j in live])
+                if drafts is not None:
+                    for j in live:
+                        drafts.observe(rows[j].output)
+                for local, result in done.items():
+                    idx = indices[live[local]]
+                    finished[idx] = result
+                    ids[idx] = self.completed_ids[local]
+                    self.discarded += depth - step - 1
+        self.completed_ids = ids
+        for i in sorted(finished, reverse=True):
+            pool.release(self.rows.pop(i).table)
+        return finished
+
     def _paged_advance(
         self, arrivals: list[tuple[list[int], int]], pool: PagePool
     ) -> dict[int, tuple[str, float, float]]:
@@ -289,6 +448,12 @@ class ContinuousDecoder:
             self.rows.append(seq)
 
         use_triton = self._should_use_triton()
+        if self.generation_path != "standard" and use_triton and self.decode_cuda_graphs:
+            model = self.backend.model
+            if pool.packed_model is None and PackedModel.supports(model):
+                pool.packed_model = PackedModel(model, pool.storage, self.penalty)
+            if pool.packed_model is not None:
+                return self._packed_advance(pool, pool.packed_model)
         decode = [i for i, row in enumerate(self.rows) if row.output]
         pending = [i for i, row in enumerate(self.rows) if not row.output]
         # Bound *padded* prefill work across the whole iteration. Oldest rows

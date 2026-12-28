@@ -21,7 +21,9 @@ CASES = {
     "saturation": ("even", 80, 32, True),
 }
 SWEEP = {f"route{q}": ("poisson", q, 1, True) for q in (10, 40, 80, 160)}
-WORKLOADS = {**CASES, **SWEEP}
+GENERATION = {name: spec for name, spec in CASES.items() if name != "route"}
+GENERATION.update(long=("even", 32, 64, False), ragged=("poisson", 32, 24, False))
+WORKLOADS = {**CASES, **SWEEP, **GENERATION, "varied": ("even", 32, 64, False)}
 
 
 def encode(value):
@@ -72,6 +74,12 @@ def prepare(tokenizer, case, seed, count):
             text = (
                 f"Ticket {code}. The {rng.choice(machines)} queue is {labels[label]}. Give one check to run."
             )
+        if case == "ragged":
+            rng2 = random.Random(seed * 1000 + i)
+            text += " " + " ".join(
+                f"Host {j} reported {rng2.choice(machines)} delay." for j in range(rng2.randrange(1, 25))
+            )
+            limit = rng2.choice((8, 16, 24, 32, 48))
         chat = [{"role": "system", "content": system}, {"role": "user", "content": text}]
         ids = tokenizer.apply_chat_template(chat, tokenize=True, add_generation_prompt=True)
         prompts.append({"ids": ids, "limit": limit or (4, 28)[i % 2], "rid": seed * 1000 + i, "at": start[i]})
@@ -82,11 +90,11 @@ def prepare(tokenizer, case, seed, count):
     return {"case": case, "seed": seed, "rate": rate, "kind": kind, "prompts": prompts}
 
 
-def make_traces(model, path, count, rounds, seed, sweep=False):
+def make_traces(model, path, count, rounds, seed, sweep=False, generation=False, varied=False):
     from transformers import AutoTokenizer
 
     tok = AutoTokenizer.from_pretrained(model, local_files_only=True)
-    cases = SWEEP if sweep else CASES
+    cases = SWEEP if sweep else GENERATION if generation else CASES
     # In a sweep, rescale the same Poisson intervals for the same questions.
     entries = [
         prepare(tok, case, seed + 100 * r + (0 if sweep else i), count)
@@ -95,6 +103,18 @@ def make_traces(model, path, count, rounds, seed, sweep=False):
     ]
     warm = [prepare(tok, case, seed + 7000 + i, 8) for i, case in enumerate(cases)]
     bundle = {"traces": entries, "warm": warm}
+    if generation:
+        bundle["prime"] = [
+            prepare(tok, case, seed + 4000 + i, 24)
+            for i, case in enumerate(("shared", "mixed", "burst", "ragged", "saturation"))
+        ]
+    if varied:
+        from scripts.varied_prompts import prepare_varied
+
+        if count != 48:
+            raise ValueError("The varied control uses all 48 prompts")
+        entries = [prepare_varied(tok, seed + 100 * i) for i in range(rounds)]
+        bundle["traces"] = entries
     if sweep:
         bundle["prime"] = [
             prepare(tok, case, seed + 6000 + i, 128)
@@ -102,7 +122,7 @@ def make_traces(model, path, count, rounds, seed, sweep=False):
         ]
     with path.open("xb") as output:
         output.write(encode(bundle))
-    for entry in entries[: len(cases)]:
+    for entry in entries[: 1 if varied else len(cases)]:
         lengths = [len(row["ids"]) for row in entry["prompts"]]
         print(entry["case"], min(lengths), max(lengths), entry["prompts"][-1]["at"])
 
@@ -189,7 +209,7 @@ async def run(args):
     url = f"http://127.0.0.1:{args.port}"
     async with aiohttp.ClientSession(
         base_url=url,
-        connector=aiohttp.TCPConnector(limit=0),
+        connector=aiohttp.TCPConnector(limit=0, keepalive_timeout=10),
         timeout=aiohttp.ClientTimeout(total=150),
         trust_env=False,
     ) as client:
@@ -245,11 +265,26 @@ def main():
     ap.add_argument("--port", type=int, default=19085)
     ap.add_argument("--reverse", action="store_true")
     ap.add_argument("--no-warm", action="store_true")
+    ap.add_argument("--generation", action="store_true", help="Generate the seven multi-token workloads")
+    ap.add_argument("--varied", action="store_true", help="Use the 48-question control and generation warmup")
     args = ap.parse_args()
+    if args.varied:
+        args.generation = True
+    if args.generation and args.route_sweep:
+        ap.error("Select one suite")
     if args.model:
         if args.trace.exists() or not 1 <= args.count <= 128 or args.rounds < 1:
             ap.error("Use a new trace file, positive rounds and 1–128 requests per trace")
-        make_traces(args.model, args.trace, args.count, args.rounds, args.seed, args.route_sweep)
+        make_traces(
+            args.model,
+            args.trace,
+            args.count,
+            args.rounds,
+            args.seed,
+            args.route_sweep,
+            args.generation,
+            args.varied,
+        )
     elif args.output:
         asyncio.run(run(args))
     else:

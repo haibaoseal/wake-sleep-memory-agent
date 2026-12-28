@@ -36,7 +36,11 @@ class Wake:
         from src.config import APIConfig
         from src.wake_engine.agent import HuggingFaceLoRABackend
         from src.wake_engine.continuous import ContinuousDecoder
+        from src.wake_engine.draft import DraftIndex
 
+        self.drafts = DraftIndex() if variant == "verified" else None
+        if self.drafts is not None:
+            variant = "adaptive"
         self.backend = HuggingFaceLoRABackend(model, load_in_4bit=False, temperature=0.0)
         cfg = self.backend.model.generation_config
         cfg.eos_token_id = []
@@ -54,11 +58,12 @@ class Wake:
             prefix_caching=True,
             prefill_chunk_tokens=PREFILL,
             mixed_output_limits=variant != "stock",
-            decode_cuda_graphs=variant == "graph",
+            decode_cuda_graphs=variant not in ("stock", "mixed"),
+            generation_path=variant if variant in ("packed", "window", "joint", "adaptive") else "standard",
             paged_attention_backend="triton",
             queue_timeout_ms=120000,
         )
-        self.queue = InferenceScheduler(self.backend, settings)
+        self.queue = InferenceScheduler(self.backend, settings, benchmark_drafts=self.drafts)
 
     async def generate(self, req):
         self.queue.admit()
@@ -74,11 +79,16 @@ class Wake:
         return item.output_ids
 
     def stats(self):
-        return {
+        counters = {
             line.split()[0]: float(line.split()[1])
             for line in self.queue.metrics().splitlines()
             if line.startswith("ws_")
         }
+        if self.drafts is not None:
+            counters.update(
+                draft_calls=self.drafts.calls, proposed=self.drafts.proposed, accepted=self.drafts.accepted
+            )
+        return counters
 
     async def reset(self):
         for _ in range(500):
@@ -91,16 +101,45 @@ class Wake:
         if pool is not None:
             assert not pool.used
             pool.clear_cache()
+        if self.drafts is not None:
+            self.drafts.edges.clear()
 
     def shutdown(self):
         self.queue.maintenance("drain")
 
 
+class SuffixReset:
+    """Worker extension for isolated traces, outside the timed request path."""
+
+    def benchmark_suffix_size(self, clear=False):
+        from arctic_inference.suffix_decoding import SuffixDecodingCache
+        from vllm.v1.spec_decode.suffix_decoding import SuffixDecodingProposer
+
+        proposer = self.model_runner.drafter
+        if not isinstance(proposer, SuffixDecodingProposer):
+            raise RuntimeError("Suffix proposer unavailable")
+        if clear:
+            old = proposer.suffix_cache
+            proposer.suffix_cache = SuffixDecodingCache(
+                max_tree_depth=old.max_tree_depth, max_cached_requests=old.max_cached_requests
+            )
+            if proposer.suffix_cache.active_requests or proposer.suffix_cache.cached_requests:
+                raise RuntimeError("Suffix reset failed")
+        return len(proposer.suffix_cache.cached_requests)
+
+
 class Vllm:
-    def __init__(self, model):
+    def __init__(self, model, suffix=False):
         from vllm.engine.arg_utils import AsyncEngineArgs
         from vllm.v1.engine.async_llm import AsyncLLM
 
+        self.suffix = suffix
+        opts = {}
+        if suffix:
+            opts.update(
+                speculative_config={"method": "suffix", "num_speculative_tokens": 3},
+                worker_extension_cls="scripts.open_loop_worker.SuffixReset",
+            )
         self.engine = AsyncLLM.from_engine_args(
             AsyncEngineArgs(
                 model=model,
@@ -118,6 +157,7 @@ class Vllm:
                 gpu_memory_utilization=0.65,
                 disable_log_stats=True,
                 trust_remote_code=False,
+                **opts,
             )
         )
         self.hits = 0
@@ -145,6 +185,10 @@ class Vllm:
         ok = await self.engine.reset_prefix_cache()
         if ok is False:
             raise RuntimeError("Cache reset refused")
+        if self.suffix:
+            sizes = await self.engine.collective_rpc("benchmark_suffix_size", kwargs={"clear": True})
+            if list(sizes) != [0]:
+                raise RuntimeError("Expected exactly one cleared suffix cache")
 
     def stats(self):
         return {"cached_tokens": self.hits}
@@ -156,7 +200,9 @@ class Vllm:
 def service(model, variant):
     @asynccontextmanager
     async def lifespan(app):
-        engine = Vllm(model) if variant == "vllm" else Wake(model, variant)
+        engine = (
+            Vllm(model, suffix=variant == "suffix") if variant in ("vllm", "suffix") else Wake(model, variant)
+        )
         app.state.engine = engine
         try:
             yield
@@ -167,13 +213,17 @@ def service(model, variant):
 
     @app.get("/stats")
     async def stats():
+        counters = app.state.engine.stats()
+        if variant == "suffix":
+            sizes = await app.state.engine.engine.collective_rpc("benchmark_suffix_size")
+            counters["suffix_histories"] = sizes[0]
         return {
             "variant": variant,
-            "counters": app.state.engine.stats(),
+            "counters": counters,
             "versions": {
                 p: version(p)
                 for p in ("torch", "triton", "transformers", "uvicorn", "fastapi")
-                + (("vllm",) if variant == "vllm" else ())
+                + (("vllm",) if variant in ("vllm", "suffix") else ())
             },
         }
 
@@ -199,7 +249,22 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--model", type=Path, required=True)
     ap.add_argument("--port", type=int, default=19085)
-    ap.add_argument("--engine", choices=["vllm", "stock", "mixed", "graph"], required=True)
+    ap.add_argument(
+        "--engine",
+        choices=[
+            "suffix",
+            "vllm",
+            "stock",
+            "mixed",
+            "graph",
+            "packed",
+            "window",
+            "joint",
+            "adaptive",
+            "verified",
+        ],
+        required=True,
+    )
     args = ap.parse_args()
     if not (args.model / "model.safetensors").is_file():
         ap.error("Pass a local Qwen2.5-1.5B-Instruct checkpoint")
@@ -217,6 +282,8 @@ def main():
         access_log=False,
         loop="asyncio",
         http="h11",
+        # Keep Uvicorn above the client pool's idle lifetime across workload changes.
+        timeout_keep_alive=180,
         ws="none",
     )
 

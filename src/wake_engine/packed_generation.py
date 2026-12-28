@@ -1,0 +1,322 @@
+"""Optional single-worker BF16 Qwen2 execution with paged, packed queries.
+
+A shape controls only storage and launch dimensions. The device receives fresh
+logical lengths, positions and page owners on every replay. Keep all graphs
+and packed weights private to an immutable model and one live KV allocation.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from typing import Any
+
+from src.wake_engine.packed_ops import greedy, kernels
+from src.wake_engine.triton_paged_attn import paged_attention_decode
+
+MAX_ROWS = 8
+PAGE = 16
+MAX_PAGES = 128
+TILE = 16
+BUCKETS = (16, 32, 48, 64, 96, 128, 192, 256, 384, 512, 640, 768, 1024)
+
+
+@dataclass(frozen=True)
+class Shape:
+    rows: int
+    size: int
+    splits: int
+    verify: bool = False
+
+    @property
+    def tiles(self) -> int:
+        return 0 if self.splits else self.size // TILE + MAX_ROWS - 1
+
+
+def plan(pool: Any, group: list[Any], chunks: list[list[int]], decode: bool) -> tuple[Shape, list[int]]:
+    """Flatten ragged rows. Tail padding belongs to no sequence and has slot -1."""
+    n = len(group)
+    count = sum(map(len, chunks))
+    if not 1 <= n <= MAX_ROWS or count > BUCKETS[-1] or any(not ch for ch in chunks):
+        raise ValueError("Invalid packed dimensions")
+    if decode and count != n:
+        raise ValueError("Decode needs one input token per row")
+    width = count if decode else next(b for b in BUCKETS if count <= b)
+    rows = n if decode else MAX_ROWS
+    ids: list[int] = []
+    positions: list[int] = []
+    slots: list[int] = []
+    pages = [0] * (MAX_PAGES * rows)
+    lengths = [0] * rows
+    tails = [0] * rows
+    tiles: list[int] = []
+    for i, (seq, ch) in enumerate(zip(group, chunks, strict=True)):
+        table = seq.table
+        start = table.length
+        if start + len(ch) > PAGE * MAX_PAGES:
+            raise ValueError("Packed generation context exceeded")
+        pool.extend(table, len(ch))
+        for j in range(0, len(ch), TILE):
+            if not decode:
+                tiles.extend((i, len(ids) + j, start + j, min(TILE, len(ch) - j)))
+        ids.extend(ch)
+        positions.extend(range(start, table.length))
+        slots.extend(table.pages[p // PAGE] * PAGE + p % PAGE for p in range(start, table.length))
+        pages[i * MAX_PAGES : i * MAX_PAGES + len(table.pages)] = table.pages
+        lengths[i] = table.length
+        tails[i] = len(ids) - 1
+    pad = width - count
+    # A small batch leaves very few KV heads for the GPU. Use more splits
+    # there and a stable graph shape even as the sequence crosses page 32.
+    splits = (16 if rows <= 4 else 8) if decode else 0
+    shape = Shape(rows, width, splits)
+    return shape, (
+        ids
+        + [0] * pad
+        + positions
+        + [0] * pad
+        + slots
+        + [-1] * pad
+        + pages
+        + lengths
+        + tails
+        + tiles
+        + [-1] * (shape.tiles * 4 - len(tiles))
+    )
+
+
+@dataclass
+class _Graph:
+    graph: Any
+    inputs: Any
+    outputs: Any
+    staging: Any
+
+
+class PackedModel:
+    """No parameter replacement, training, adapter sharing or model mutation."""
+
+    @staticmethod
+    def supports(model: Any) -> bool:
+        cfg = model.config
+        dim = getattr(cfg, "head_dim", None) or cfg.hidden_size // cfg.num_attention_heads
+        return bool(
+            model.device.type == "cuda"
+            and str(model.dtype) == "torch.bfloat16"
+            and cfg.model_type == "qwen2"
+            and not model.training
+            and not getattr(model, "is_quantized", False)
+            and not getattr(model, "_hf_peft_config_loaded", False)
+            and not getattr(model, "peft_config", None)
+            and not getattr(cfg, "use_sliding_window", False)
+            and not getattr(cfg, "rope_scaling", None)
+            and cfg.hidden_act == "silu"
+            and dim in (16, 32, 64, 128)
+            and cfg.hidden_size == cfg.num_attention_heads * dim
+            and cfg.intermediate_size % 128 == 0
+            and cfg.vocab_size <= 2**24
+            and all(p.device == model.device and p.dtype == model.dtype for p in model.parameters())
+        )
+
+    def __init__(self, model: Any, storage: Any, penalty: float) -> None:
+        import torch
+
+        self.model = model
+        self.storage = storage
+        self.penalty = penalty
+        self.graphs: dict[Shape, _Graph] = {}
+        self.ops = kernels()
+        self.device = model.device
+        self.weights = []
+        cfg = model.config
+        self.q = cfg.num_attention_heads
+        self.kv = cfg.num_key_value_heads
+        self.head = cfg.hidden_size // self.q
+        self.eps = cfg.rms_norm_eps
+        self.mid = cfg.intermediate_size
+        self.hidden = cfg.hidden_size
+        # Extra immutable copies avoid modifying the live HF parameters.
+        self.packed_bytes = (
+            cfg.num_hidden_layers
+            * 2
+            * ((self.hidden + 1) * (self.q + 2 * self.kv) * self.head + 2 * self.mid * self.hidden)
+        )
+        if torch.cuda.mem_get_info(self.device)[0] < self.packed_bytes + 2048 * 1024**2:
+            raise MemoryError("Insufficient headroom for projection packing")
+        for layer in model.model.layers:
+            attn = layer.self_attn
+            parts = (attn.q_proj, attn.k_proj, attn.v_proj)
+            weight = torch.cat([p.weight for p in parts])
+            bias = torch.cat([p.bias for p in parts])
+            both = torch.cat((layer.mlp.gate_proj.weight, layer.mlp.up_proj.weight))
+            self.weights.append((weight, bias, both))
+        pos = torch.arange(PAGE * MAX_PAGES, device=self.device).unsqueeze(0)
+        cs, sn = model.model.rotary_emb(model.model.embed_tokens.weight, pos)
+        self.cos, self.sin = cs.contiguous(), sn.contiguous()
+        self.chosen = torch.empty((4, MAX_ROWS, 2), device=self.device, dtype=torch.float32)
+        self.host = torch.empty_like(self.chosen, device="cpu", pin_memory=True)
+        self.stream = torch.cuda.Stream(device=self.device)
+
+    def _norm(self, x: Any, skip: Any, weight: Any) -> tuple[Any, Any]:
+        import torch
+        import triton
+
+        residual = x if skip is None else torch.empty_like(x)
+        norm = torch.empty_like(x)
+        self.ops["rms"][(len(x),)](
+            x,
+            x if skip is None else skip,
+            weight,
+            residual,
+            norm,
+            self.eps,
+            self.hidden,
+            triton.next_power_of_2(self.hidden),
+            skip is not None,
+            num_warps=4,
+        )
+        return residual, norm
+
+    def _forward(self, packet: Any, shape: Shape) -> Any:
+        import torch
+        from torch.nn.functional import linear
+
+        n, r = shape.size, shape.rows
+        ids, pos, slots, table, lens, tails, tiles = packet.split(
+            (n, n, n, r * MAX_PAGES, r, r, 4 * shape.tiles)
+        )
+        table = table.view(r, MAX_PAGES)
+        x = self.model.model.embed_tokens(ids)
+        residual: Any = None
+        for i, layer in enumerate(self.model.model.layers):
+            weight, bias, both = self.weights[i]
+            residual, x = self._norm(x, residual, layer.input_layernorm.weight)
+            qkv = linear(x, weight, bias)
+            q = x.new_empty((n, self.q, self.head))
+            k, v = self.storage[i, 0], self.storage[i, 1]
+            self.ops["rope"][(n, self.q + self.kv)](
+                qkv, self.cos, self.sin, pos, slots, q, k, v, self.q, self.kv, self.head, PAGE, num_warps=1
+            )
+            if shape.splits:
+                attn = paged_attention_decode(
+                    q.unsqueeze(2), k, v, table, lens, self.head**-0.5, PAGE, num_splits=shape.splits
+                )
+            else:
+                attn = torch.zeros_like(q)
+                self.ops["attend"][(shape.tiles, self.q)](
+                    q,
+                    k,
+                    v,
+                    table,
+                    tiles,
+                    attn,
+                    self.head**-0.5,
+                    self.q,
+                    self.kv,
+                    self.head,
+                    PAGE,
+                    MAX_PAGES,
+                    TILE,
+                    64,
+                    num_warps=2,
+                    num_stages=2,
+                )
+            x = layer.self_attn.o_proj(attn.view(n, self.hidden))
+            residual, x = self._norm(x, residual, layer.post_attention_layernorm.weight)
+            proj = linear(x, both)
+            gate = x.new_empty((n, self.mid))
+            block = 256 if self.mid % 256 == 0 else 128
+            self.ops["gate"][(n * self.mid // block,)](proj, gate, self.mid, block, num_warps=2)
+            x = layer.mlp.down_proj(gate)
+        if not shape.splits and not shape.verify:
+            x = x.index_select(0, tails)
+            residual = residual.index_select(0, tails)
+        _, x = self._norm(x, residual, self.model.model.norm.weight)
+        scores = self.model.lm_head(x)
+        return greedy(scores) if self.penalty == 1.0 else scores
+
+    def _capture(self, shape: Shape, inputs: Any) -> _Graph:
+        import torch
+
+        # No prefix commits, allocation of physical pages or sampling decisions
+        # outside the graph are visible until the model has returned.
+        graph = torch.cuda.CUDAGraph()
+        current = torch.cuda.current_stream()
+        self.stream.wait_stream(current)
+        with torch.cuda.stream(self.stream):
+            for _ in range(2):
+                self._forward(inputs, shape)
+            self.stream.synchronize()
+            graph.capture_begin(capture_error_mode="thread_local")
+            try:
+                output = self._forward(inputs, shape)
+            finally:
+                graph.capture_end()
+        current.wait_stream(self.stream)
+        host = torch.empty((4, inputs.numel()), device="cpu", dtype=torch.int32, pin_memory=True)
+        return _Graph(graph, inputs, output, host)
+
+    def verify(self, packet: tuple[Shape, list[int]], count: int) -> tuple[list[Any], int]:
+        """Verify every position of a packed, causal greedy batch in one pass."""
+        import torch
+
+        shape, data = packet
+        if self.penalty != 1 or shape.splits or not 1 <= count <= shape.size <= 4 * MAX_ROWS:
+            raise ValueError("Invalid verification batch")
+        shape = replace(shape, verify=True)
+        entry = self.graphs.get(shape)
+        captured = int(entry is None)
+        cpu = torch.tensor(data, dtype=torch.int32, device="cpu")
+        if entry is None:
+            entry = self._capture(shape, cpu.to(self.device))
+            self.graphs[shape] = entry
+        else:
+            entry.staging[0].copy_(cpu)
+            entry.inputs.copy_(entry.staging[0], non_blocking=True)
+        entry.graph.replay()
+        compact = self.host.view(-1, 2)[:count]
+        compact.copy_(entry.outputs[:count], non_blocking=True)
+        torch.cuda.current_stream().synchronize()
+        return compact.tolist(), captured
+
+    def execute(
+        self, steps: list[tuple[Shape, list[int]]], group: list[Any], pad: int
+    ) -> tuple[list[Any], int]:
+        """Chain bounded steps on the device, then transfer only winning IDs and scores."""
+        import torch
+
+        n = len(group)
+        captures = 0
+        history = None
+        if self.penalty != 1.0:
+            width = max(row.length for row in group)
+            history = torch.tensor(
+                [[pad] * (width - row.length) + row.prompt + row.output for row in group],
+                device=self.device,
+                dtype=torch.long,
+            )
+        for j, (shape, data) in enumerate(steps):
+            # A dedicated staging row prevents host writes racing a pending DMA.
+            entry = self.graphs.get(shape)
+            cpu = torch.tensor(data, dtype=torch.int32, device="cpu")
+            if entry is None:
+                entry = self._capture(shape, cpu.to(self.device))
+                self.graphs[shape] = entry
+                captures += 1
+            else:
+                entry.staging[j].copy_(cpu)
+                entry.inputs.copy_(entry.staging[j], non_blocking=True)
+            if j:
+                entry.inputs[:n].copy_(self.chosen[j - 1, :n, 0])
+            entry.graph.replay()
+            choices = entry.outputs[:n]
+            if history is not None:
+                from transformers import RepetitionPenaltyLogitsProcessor
+
+                scores = RepetitionPenaltyLogitsProcessor(self.penalty)(history, choices.float())
+                choices = greedy(scores.contiguous())
+                if j + 1 < len(steps):
+                    history = torch.cat((history, choices[:, :1].long()), dim=1)
+            self.chosen[j, :n].copy_(choices)
+        self.host[: len(steps)].copy_(self.chosen[: len(steps)], non_blocking=True)
+        torch.cuda.current_stream().synchronize()
+        return self.host[: len(steps), :n].tolist(), captures

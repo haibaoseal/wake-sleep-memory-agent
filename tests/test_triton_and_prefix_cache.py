@@ -120,6 +120,65 @@ def test_graph_replay_refreshes_positions_pages_suffix_and_row_order(tmp_path):
     assert execute(False) == execute(True)
 
 
+@pytest.mark.skipif(not triton_available(), reason="Requires CUDA GPU and OpenAI Triton")
+@pytest.mark.parametrize("penalty", [1.0, 1.1])
+def test_packed_joint_feedback_and_purge(tmp_path, penalty):
+    qwen = _build_tiny_qwen(tmp_path, device="cuda", dtype_str="bfloat16")
+    qwen.model.generation_config.eos_token_id = []
+    qwen.model.generation_config.repetition_penalty = penalty
+    pool = PagePool(4096, 16, prefix_caching=True)
+    d = ContinuousDecoder(qwen, pool, 256, "triton", True, "adaptive", batch_size=3)
+    p = [6, 7] * 69
+    assert not d.step([(p + [2], 7), (p + [3], 7)])
+    assert d.waiting_prefixes == 1
+    assert not d.step([([5] * 33, 4)])
+    assert d.joint_forwards == 1
+    assert d.rows[0].output == [2, 2] and d.rows[1].output == [3] and d.rows[2].output == [5]
+    assert d.step([])[2][0] == "yellow yellow yellow yellow"
+    assert d.extra_steps == 2
+    assert pool.prefix_hits >= 1
+    finished = []
+    while d.rows:
+        finished.extend(v[0] for v in d.step([]).values())
+    assert finished == [" ".join(["red"] * 7), " ".join(["blue"] * 7)]
+    assert pool.used == 0 and pool.packed_model is not None
+    # Stop inside a window. Its unused slots must never become prefix hits.
+    assert not d.step([([3] * 15, 5)])
+    d.eos = {3}
+    assert d.step([])[0][0] == "blue"
+    assert d.discarded == 1 and pool.used == 0
+    d.close()
+    assert pool.packed_model is None and pool.storage is None
+
+
+@pytest.mark.skipif(not triton_available(), reason="Requires CUDA GPU and OpenAI Triton")
+def test_verified_correction_reuses_no_rejected_pages(tmp_path):
+    from src.wake_engine.draft import DraftIndex
+
+    qwen = _build_tiny_qwen(tmp_path, device="cuda", dtype_str="bfloat16")
+    qwen.model.generation_config.eos_token_id = []
+    qwen.model.generation_config.repetition_penalty = 1.0
+    pool = PagePool(256, 16, prefix_caching=True)
+    drafts = DraftIndex()
+    d = ContinuousDecoder(qwen, pool, 128, "triton", True, "adaptive", batch_size=4, drafts=drafts)
+    assert not d.step([([2] * 13, 10), ([3] * 13, 11)])
+    for _ in range(2):
+        assert not d.step([])
+    drafts.observe([2, 2, 2, 3])  # deliberately wrong at the page boundary
+    drafts.observe([3, 3, 3, 3])
+    assert not d.step([])
+    assert [r.output for r in d.rows] == [[2] * 4, [3] * 7]
+    assert [r.table.length for r in d.rows] == [16, 19]
+    assert pool.used == 3 and drafts.accepted == 3
+    outputs = []
+    while d.rows:
+        d.step([])
+        outputs.extend(d.completed_ids.values())
+    assert sorted(outputs) == [(2,) * 10, (3,) * 11]
+    assert pool.used == 0
+    d.close()
+
+
 def test_prefix_cache_config_requires_kv_page_size() -> None:
     with pytest.raises(ValueError, match="Prefix caching requires kv_page_size"):
         APIConfig(continuous_batching=True, batch_size=2, prefix_caching=True)

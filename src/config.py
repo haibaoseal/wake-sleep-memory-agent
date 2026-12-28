@@ -16,6 +16,7 @@ _ENV_VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-(.*?))?\}")
 def _expand_env(value: Any) -> Any:
     """Recursively expand `${VAR}` and `${VAR:-default}` placeholders in loaded YAML."""
     if isinstance(value, str):
+
         def _replace(match: re.Match[str]) -> str:
             var_name = match.group(1)
             default_val = match.group(2)
@@ -80,9 +81,7 @@ class LoRAConfig(BaseModel):
     r: int = 16
     lora_alpha: int = 32
     lora_dropout: float = 0.05
-    target_modules: list[str] = Field(
-        default_factory=lambda: ["q_proj", "k_proj", "v_proj", "o_proj"]
-    )
+    target_modules: list[str] = Field(default_factory=lambda: ["q_proj", "k_proj", "v_proj", "o_proj"])
     layers_to_transform: list[int] | None = None
     learning_rate: float = 2.0e-4
     weight_decay: float = 0.01
@@ -129,6 +128,7 @@ class APIConfig(BaseModel):
     prefix_caching: bool = False
     mixed_output_limits: bool = True
     decode_cuda_graphs: bool = False
+    generation_path: Literal["standard", "packed", "window", "joint", "adaptive"] = "standard"
     system_prompt: str = ""
     batch_size: int = Field(default=0, ge=0, le=32)
     batch_token_budget: int = Field(default=4096, ge=1)
@@ -150,10 +150,17 @@ class APIConfig(BaseModel):
             raise ValueError("Chunked prefill requires kv_page_size")
         elif self.prefix_caching:
             raise ValueError("Prefix caching requires kv_page_size")
-        if self.decode_cuda_graphs and (
-            not self.prefix_caching or self.paged_attention_backend != "triton"
-        ):
+        if self.decode_cuda_graphs and (not self.prefix_caching or self.paged_attention_backend != "triton"):
             raise ValueError("CUDA graphs require a retained prefix pool and the explicit Triton backend")
+        if self.generation_path != "standard" and (
+            not self.decode_cuda_graphs
+            or self.kv_page_size != 16
+            or self.batch_size > 8
+            or not self.batch_size <= self.prefill_chunk_tokens <= 1024
+        ):
+            raise ValueError(
+                "Packed generation requires CUDA graphs, 16-token pages, up to 8 rows and a bounded prefill budget"
+            )
         return self
 
 

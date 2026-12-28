@@ -102,3 +102,4 @@ jobs:
         run: |
           python -m scripts.report_open_loop
           python -m scripts.report_open_loop --report reports/perf/route_sweep.json
+          python -m scripts.report_generation

@@ -49,6 +49,7 @@ class PagePool:
         self.prefix_queries = self.prefix_hits = self.prefix_cached_tokens = self.prefix_evictions = 0
         self.storage: Any = None
         self.graphs = PagedGraphs()
+        self.packed_model: Any = None
         self._owners: dict[int, set[BlockTable]] = {}
         self.prefix_index: dict[int, int] = {}
         self.page_hashes: dict[int, int] = {}
@@ -175,6 +176,25 @@ class PagePool:
         table.length += count
         self.allocations += needed
         self.peak = max(self.peak, self.used)
+
+    def trim_uncommitted(self, table: BlockTable, length: int) -> None:
+        """Rollback a rejected suffix without touching any shared or indexed KV."""
+        if not table.hashed_pages * self.page_size <= length <= table.length:
+            raise ValueError("Cannot trim a committed prefix or grow a sequence")
+        if length == table.length:
+            return
+        for page in table.pages[length // self.page_size :]:
+            if self._owners.get(page) != {table} or self.ref_counts[page] != 1 or page in self.page_hashes:
+                raise RuntimeError("Expected private, uncommitted pages")
+        keep = (length + self.page_size - 1) // self.page_size
+        while len(table.pages) > keep:
+            page = table.pages.pop()
+            del self._owners[page]
+            self.ref_counts[page] = 0
+            self.free.append(page)
+        # Future attention is bounded by the new length. New writes overwrite
+        # stale slots in a partially rejected final page before reading them.
+        table.length = length
 
     def release(self, table: BlockTable) -> None:
         for page in table.pages:

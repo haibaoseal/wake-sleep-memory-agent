@@ -2,7 +2,9 @@
 
 [Operator console](#2-run-the-api-and-submit-asynchronous-sleep-tasks) · [GPU measurements](docs/SERVING_AUDIT.md) · [Open-loop comparison with vLLM](docs/OPEN_LOOP.md)
 
-**[Single-GPU serving under open arrivals](docs/OPEN_LOOP.md)** · On Qwen2.5-1.5B-Instruct, independent per-row limits and CUDA graph replay reduced mixed-length P95 from 14,794 to 478 ms. vLLM 0.23.0 reached 269 ms and led P95 on all six primary workloads. In a separate warmed, single-token routing test at 80 requests/s, Wake-Sleep reached 17.84 ms P50 versus 22.46 ms for vLLM, winning 6/6 pairs with identical labels. P95 won only 4/6. [Recompute the metrics offline](scripts/report_open_loop.py) with `python -m scripts.report_open_loop`.
+**[Generation on a single 12 GB GPU](docs/GENERATION.md)** · The new packed Qwen2 path feeds GPU winners directly into subsequent decode steps and schedules prefill and decode together. On paired variable-length synthetic traces, P95 fell from 1,506.8 to 649.5 ms and throughput rose from 433.6 to 652.5 output tokens/s. vLLM reached 630.6 ms and 650.6 tokens/s. No regular workload cleared both comparison gates. The report also measures an isolated speculative variant, its sensitivity to repeated phrases and a vLLM suffix-decoding control. Run `python -m scripts.report_generation` to recompute the public data on CPU.
+
+**[Earlier open-arrival campaign](docs/OPEN_LOOP.md)** · On Qwen2.5-1.5B-Instruct, independent per-row limits and CUDA graph replay reduced mixed-length P95 from 14,794 to 478 ms. vLLM 0.23.0 reached 269 ms and led P95 on all six primary workloads. In a separate warmed, single-token routing test at 80 requests/s, Wake-Sleep reached 17.84 ms P50 versus 22.46 ms for vLLM, winning 6/6 pairs with identical labels. P95 won only 4/6. [Recompute the metrics offline](scripts/report_open_loop.py) with `python -m scripts.report_open_loop`.
 
 ![Seven measured decode paths on the same inputs. The active service in this screenshot uses the mock backend.](docs/console.png)
 
