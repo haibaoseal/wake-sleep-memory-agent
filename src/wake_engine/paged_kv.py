@@ -9,6 +9,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any
 
+from src.wake_engine.paged_graph import PagedGraphs, graph_key
 from src.wake_engine.triton_paged_attn import store_kv_to_pages, triton_available
 
 
@@ -47,6 +48,7 @@ class PagePool:
         self.peak = self.allocations = self.reuses = 0
         self.prefix_queries = self.prefix_hits = self.prefix_cached_tokens = self.prefix_evictions = 0
         self.storage: Any = None
+        self.graphs = PagedGraphs()
         self._owners: dict[int, set[BlockTable]] = {}
         self.prefix_index: dict[int, int] = {}
         self.page_hashes: dict[int, int] = {}
@@ -219,6 +221,7 @@ class PagedStep:
         chunks: list[list[int]],
         pad: int,
         use_triton: bool = False,
+        pack_metadata: bool = False,
     ) -> None:
         import torch
 
@@ -243,6 +246,15 @@ class PagedStep:
             pool.extend(table, len(chunk))
             ids.append([pad] * (width - len(chunk)) + chunk)
             valid_inputs.extend(range((i + 1) * width - len(chunk), (i + 1) * width))
+
+        # A compact, fixed-layout staging buffer replaces seven small blocking
+        # host-to-device transfers on the hot path. Qwen2 accepts int32 indices.
+        self.packet: Any = None
+        if pack_metadata and self.use_triton and self.past:
+            key = graph_key(self.batch, width, max(len(t.pages) for t in tables))
+            if key is not None:
+                self._pack(tables, ids, prior, lengths, key[-1])
+                return
 
         # Align the cached prefix and the new suffix independently. Real RoPE
         # positions ignore both sets of padding, including partial last chunks.
@@ -300,6 +312,39 @@ class PagedStep:
             self.source = torch.tensor(valid_inputs, device=device)
             self.write_pages = self.write_pages.index_select(0, self.source)
             self.write_offs = self.write_offs.index_select(0, self.source)
+
+    def _pack(
+        self, tables: list[BlockTable], ids: list[list[int]], prior: list[int], lengths: list[int], pages: int
+    ) -> None:
+        import torch
+
+        batch, width = len(ids), len(ids[0])
+        n = batch * width
+        offsets: list[int] = []
+        slots: list[int] = []
+        blocks: list[int] = []
+        size = self.pool.page_size
+        for table, start, count in zip(tables, prior, lengths, strict=True):
+            left = width - count
+            offsets.extend([1] * left)
+            offsets.extend(range(start, start + count))
+            slots.extend([-1] * left)
+            slots.extend(table.pages[pos // size] * size + pos % size for pos in range(start, start + count))
+            blocks.extend(table.pages)
+            blocks.extend([0] * (pages - len(table.pages)))
+        data = [v for row in ids for v in row] + offsets + slots + blocks
+        data += prior + lengths + [t.length for t in tables]
+        device = self.pool.storage.device
+        self.packet = torch.tensor(data, device=device, dtype=torch.int32)
+        (tokens, positions, mapping, tables_flat, self.prior_lens, self.chunk_lens, self.seq_lens) = (
+            self.packet.split([n, n, n, batch * pages, batch, batch, batch])
+        )
+        self.input_ids = tokens.view(batch, width)
+        self.position_ids = positions.view(batch, width)
+        self.slot_mapping = mapping.view(batch, width)
+        self.block_tables = tables_flat.view(batch, pages)
+        self.mask = torch.empty((1, 1, 1, 1), device=device, dtype=self.pool.storage.dtype)
+        self.read_pages = self.read_offs = self.write_pages = self.write_offs = self.source = None
 
     def get_seq_length(self, layer_idx: int = 0) -> int:
         return self.past

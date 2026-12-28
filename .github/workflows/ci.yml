@@ -97,3 +97,8 @@ jobs:
 
       - name: Verify docs/EVIDENCE_MAP.md, generated results, metrics and configs
         run: python scripts/verify_report_consistency.py
+
+      - name: Recompute open-loop latency and load-sweep comparisons without a GPU
+        run: |
+          python -m scripts.report_open_loop
+          python -m scripts.report_open_loop --report reports/perf/route_sweep.json

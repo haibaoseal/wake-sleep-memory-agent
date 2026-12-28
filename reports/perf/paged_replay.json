@@ -1,0 +1,158 @@
+{
+  "stock": [
+    {
+      "case": "solo",
+      "batch": 1,
+      "steps": 32,
+      "setup_ms": 0.698,
+      "forward_return_ms": 19.13,
+      "sample_and_wait_ms": 1.1834,
+      "step_ms": 21.0145
+    },
+    {
+      "case": "solo",
+      "batch": 8,
+      "steps": 32,
+      "setup_ms": 0.7221,
+      "forward_return_ms": 19.0047,
+      "sample_and_wait_ms": 1.2218,
+      "step_ms": 20.964
+    },
+    {
+      "case": "shared",
+      "batch": 1,
+      "steps": 32,
+      "setup_ms": 0.6965,
+      "forward_return_ms": 19.8087,
+      "sample_and_wait_ms": 1.2017,
+      "step_ms": 21.8152
+    },
+    {
+      "case": "shared",
+      "batch": 8,
+      "steps": 32,
+      "setup_ms": 0.7925,
+      "forward_return_ms": 20.7977,
+      "sample_and_wait_ms": 1.2495,
+      "step_ms": 22.8885
+    }
+  ],
+  "packed": [
+    {
+      "case": "solo",
+      "batch": 1,
+      "steps": 32,
+      "setup_ms": 0.413,
+      "forward_return_ms": 0.2333,
+      "sample_and_wait_ms": 8.7193,
+      "step_ms": 9.3871
+    },
+    {
+      "case": "solo",
+      "batch": 8,
+      "steps": 32,
+      "setup_ms": 0.4713,
+      "forward_return_ms": 0.25,
+      "sample_and_wait_ms": 9.4274,
+      "step_ms": 10.3682
+    },
+    {
+      "case": "shared",
+      "batch": 1,
+      "steps": 32,
+      "setup_ms": 0.4272,
+      "forward_return_ms": 0.2718,
+      "sample_and_wait_ms": 8.8732,
+      "step_ms": 9.6832
+    },
+    {
+      "case": "shared",
+      "batch": 8,
+      "steps": 32,
+      "setup_ms": 0.4982,
+      "forward_return_ms": 0.2455,
+      "sample_and_wait_ms": 9.723,
+      "step_ms": 10.5451
+    }
+  ],
+  "parity": [
+    {
+      "case": "solo",
+      "seed": 1301,
+      "trace_hash": "3d3bee0ca5a4b6c0a3b212dd40a7ca0a2f261f30d278b89cd33559f5216562fa",
+      "steps": 98,
+      "sequences": 48,
+      "exact": 48,
+      "confidence_equal": 48,
+      "tokens": 768,
+      "matching_tokens": 768,
+      "captures": 8,
+      "replays": 114
+    },
+    {
+      "case": "shared",
+      "seed": 1302,
+      "trace_hash": "dcb7523e4844b564ff878c85ae350679fd374ac621b6e21aae53e7cdcba547e9",
+      "steps": 100,
+      "sequences": 48,
+      "exact": 48,
+      "confidence_equal": 48,
+      "tokens": 768,
+      "matching_tokens": 768,
+      "captures": 7,
+      "replays": 112
+    },
+    {
+      "case": "mixed",
+      "seed": 1303,
+      "trace_hash": "0d47020f61f049cba4df439ea23d5da04c8a5701ba72fc6efed77a7b6864905f",
+      "steps": 114,
+      "sequences": 48,
+      "exact": 48,
+      "confidence_equal": 48,
+      "tokens": 768,
+      "matching_tokens": 768,
+      "captures": 13,
+      "replays": 130
+    },
+    {
+      "case": "burst",
+      "seed": 1304,
+      "trace_hash": "e138ca900e1086ed38f37e2112c2aaef12e5e590f5fa1bb5bc3b4c96f91cc0b2",
+      "steps": 98,
+      "sequences": 48,
+      "exact": 48,
+      "confidence_equal": 48,
+      "tokens": 768,
+      "matching_tokens": 768,
+      "captures": 8,
+      "replays": 114
+    },
+    {
+      "case": "route",
+      "seed": 1305,
+      "trace_hash": "a4a72d583e9dc790bbc28d4d8d2b3aea797e6ac0e6700976357014b41498c75f",
+      "steps": 19,
+      "sequences": 48,
+      "exact": 48,
+      "confidence_equal": 48,
+      "tokens": 48,
+      "matching_tokens": 48,
+      "captures": 5,
+      "replays": 17
+    },
+    {
+      "case": "saturation",
+      "seed": 1306,
+      "trace_hash": "1fbfeafd1f9dd9c5bcb0ab13f125acdbeda8885f59e6b864efc4f2a34ead92ce",
+      "steps": 196,
+      "sequences": 48,
+      "exact": 48,
+      "confidence_equal": 48,
+      "tokens": 1536,
+      "matching_tokens": 1536,
+      "captures": 7,
+      "replays": 208
+    }
+  ]
+}

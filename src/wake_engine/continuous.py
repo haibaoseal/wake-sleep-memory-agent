@@ -69,7 +69,10 @@ class ContinuousDecoder:
         pool: PagePool | None = None,
         prefill_budget: int = 0,
         paged_attention_backend: str = "auto",
+        decode_cuda_graphs: bool = False,
     ) -> None:
+        self.decode_cuda_graphs = decode_cuda_graphs
+        self.graph_captures = self.graph_replays = 0
         self.pool = pool
         self.prefill_budget = prefill_budget
         self.paged_attention_backend = paged_attention_backend
@@ -78,6 +81,7 @@ class ContinuousDecoder:
         self.max_prefill_width = 0
         self.backend = backend
         self.rows: list[_Sequence] = []
+        self.completed_ids: dict[int, tuple[int, ...]] = {}
         self.cache: Any = None
         cfg = backend.model.generation_config
         eos = cfg.eos_token_id
@@ -94,7 +98,9 @@ class ContinuousDecoder:
             return False
         if not triton_available():
             if self.paged_attention_backend == "triton":
-                raise RuntimeError("paged_attention_backend='triton' requested, but OpenAI Triton is unavailable")
+                raise RuntimeError(
+                    "paged_attention_backend='triton' requested, but OpenAI Triton is unavailable"
+                )
             return False
         return True
 
@@ -150,6 +156,7 @@ class ContinuousDecoder:
     def step(self, arrivals: list[tuple[list[int], int]]) -> dict[int, tuple[str, float, float]]:
         import torch
 
+        self.completed_ids.clear()
         try:
             with self.backend._model_lock, torch.inference_mode():
                 device = self.backend.model.device
@@ -213,6 +220,7 @@ class ContinuousDecoder:
                 if len(row.output) < row.limit:
                     continue
             text = self.backend.tokenizer.decode(row.output, skip_special_tokens=True).strip()
+            self.completed_ids[i] = tuple(row.output)
             score = math.exp(row.logprob / len(row.output)) if row.output else 0.35
             if not text or text.lower() in {"unknown", "n/a"}:
                 score = 0.25
@@ -226,11 +234,22 @@ class ContinuousDecoder:
                 self.pool.release(row.table)
             if drop_pool:
                 self.pool.clear_cache()
+                self.pool.graphs.clear()
                 self.pool.storage = None
         self.cache = None
         self.rows.clear()
 
     def _run_paged_forward(self, model: Any, view: PagedStep, need_logits: bool) -> Any:
+        if self.decode_cuda_graphs and need_logits and view.use_triton and view.past:
+            replay = view.pool.graphs.run(model, view, self._eager_forward)
+            if replay is not None:
+                scores, captured = replay
+                self.graph_captures += int(captured)
+                self.graph_replays += 1
+                return scores
+        return self._eager_forward(model, view, need_logits)
+
+    def _eager_forward(self, model: Any, view: PagedStep, need_logits: bool) -> Any:
         kwargs: dict[str, Any] = dict(
             input_ids=view.input_ids,
             attention_mask=view.mask,
@@ -291,7 +310,14 @@ class ContinuousDecoder:
                 self.max_prefill_width = max(self.max_prefill_width, len(group) * max(map(len, chunks)))
             else:
                 chunks = [[r.output[-1]] for r in group]
-            view = PagedStep(pool, [r.table for r in group], chunks, self.pad, use_triton=use_triton)
+            view = PagedStep(
+                pool,
+                [r.table for r in group],
+                chunks,
+                self.pad,
+                use_triton=use_triton,
+                pack_metadata=self.decode_cuda_graphs,
+            )
             complete = [j for j, r in enumerate(group) if r.table.length >= len(r.prompt)]
             self.partial_chunks += len(group) - len(complete)
             scores = self._run_paged_forward(self.backend.model, view, need_logits=bool(complete))
@@ -311,6 +337,7 @@ class ContinuousDecoder:
             return {}
         scores = torch.cat(logits) if len(logits) > 1 else logits[0]
         sampled = self._sample([self.rows[i] for i in ready], scores)
+        self.completed_ids = {ready[i]: ids for i, ids in self.completed_ids.items()}
         finished = {ready[i]: result for i, result in sampled.items()}
         for i in sorted(finished, reverse=True):
             pool.release(self.rows.pop(i).table)

@@ -1,6 +1,8 @@
 # Wake-Sleep Memory Agent
 
-[Operator console](#2-run-the-api-and-submit-asynchronous-sleep-tasks) · [Reproduce the GPU measurements](docs/SERVING_AUDIT.md)
+[Operator console](#2-run-the-api-and-submit-asynchronous-sleep-tasks) · [GPU measurements](docs/SERVING_AUDIT.md) · [Open-loop comparison with vLLM](docs/OPEN_LOOP.md)
+
+**[Single-GPU serving under open arrivals](docs/OPEN_LOOP.md)** · On Qwen2.5-1.5B-Instruct, independent per-row limits and CUDA graph replay reduced mixed-length P95 from 14,794 to 478 ms. vLLM 0.23.0 reached 269 ms and led P95 on all six primary workloads. In a separate warmed, single-token routing test at 80 requests/s, Wake-Sleep reached 17.84 ms P50 versus 22.46 ms for vLLM, winning 6/6 pairs with identical labels. P95 won only 4/6. [Recompute the metrics offline](scripts/report_open_loop.py) with `python -m scripts.report_open_loop`.
 
 ![Seven measured decode paths on the same inputs. The active service in this screenshot uses the mock backend.](docs/console.png)
 
@@ -101,7 +103,9 @@ curl http://127.0.0.1:8080/metrics
 
 The two local Qwen profiles enable **continuous batching** for greedy base-model inference on Transformers 4.49.x. One FIFO worker starts up to 8 compatible requests with a 3 ms initial wait. At each decode iteration it returns completed answers, releases their KV pages and admits waiting requests. Live requests retain their KV pages. Decode runs before new prefill work in each iteration. The worker reserves capacity for the prompt and full output limit, rounded up to 16-token pages per request. A pool of 256 pages covers 4,096 tokens across the active batch.
 
-The worker requires the same backend and output limit for every live row. It falls back to fixed microbatches for PEFT adapters, sampling, unsupported model types or other Transformers versions. Each query retains its backend across bridge and fallback passes. Set both `WS_KV_PAGE_SIZE=0` and `WS_PREFILL_CHUNK_TOKENS=0` to restore dense continuous batching. With both zero, set `api.continuous_batching: false` to force fixed batches or `api.batch_size: 0` for serial generation.
+Live rows must use the same backend. The paged decoder allows different output limits, reserving each row's maximum separately. Dense and fixed batches retain a common limit. PEFT adapters, sampling, unsupported model types and incompatible Transformers versions use fixed microbatches. Each query retains its backend across bridge and fallback passes. To restore the dense path, disable prefix caching and graphs and set both `WS_KV_PAGE_SIZE=0` and `WS_PREFILL_CHUNK_TOKENS=0`. Then set `api.continuous_batching: false` for fixed batches or `api.batch_size: 0` for serial generation.
+
+The [Qwen2.5-1.5B profile](configs/local-qwen15b.yaml) supports opt-in CUDA graphs for decode and short cached suffixes. See [activation, warmup, memory bounds and rollback](docs/OPEN_LOOP.md#using-the-optimization-in-the-service). Capture overhead can hurt P95 when new shapes arrive.
 
 **Paged KV, Triton fused kernels, chunked prefill, and Automatic Prefix Caching** — [The page pool](src/wake_engine/paged_kv.py) pre-allocates contiguous `(num_layers, 2, capacity + 1, num_kv_heads, page_size, head_dim)` physical blocks. When CUDA and OpenAI Triton are available (`WS_PAGED_ATTN_BACKEND=auto|triton`), [triton_paged_attn.py](src/wake_engine/triton_paged_attn.py) eliminates per-layer dense KV materialization (`index_select`) and `repeat_kv` copies via three fused GPU kernels: single-launch K+V scatter (`store_kv_to_pages`), **GQA-grouped Tensor Core FlashDecoding** (`paged_attention_decode`, with Split-KV parallelization for long contexts / small batches and FP32 online softmax), and tiled causal `paged_attention_prefill` for continuing chunks and prefix-cache hits (`past > 0`, while fresh first chunks use cuDNN FlashAttention SDPA with zero gather). CPU and non-Triton environments automatically fall back to gathered SDPA (`WS_PAGED_ATTN_BACKEND=gather`).
 

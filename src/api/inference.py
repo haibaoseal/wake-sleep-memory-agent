@@ -28,6 +28,7 @@ class _Pending:
     result: Future[Generation] = field(default_factory=Future)
     batch_size: int = 1
     wait_ms: float = 0.0
+    output_ids: tuple[int, ...] | None = None
 
 
 class InferenceScheduler:
@@ -51,6 +52,7 @@ class InferenceScheduler:
         self._chunks = self._partial = self._interleaved = self._prefill_tokens = self._max_prefill = 0
         self._prefix_queries = self._prefix_hits = self._prefix_cached_tokens = self._prefix_evictions = 0
         self._triton_decode_calls = self._triton_prefill_calls = 0
+        self._graph_captures = self._graph_replays = 0
         self._iterations = self._refills = self._active = self._fallbacks = 0
         self._pool: PagePool | None = None
         self._pool_backend: HuggingFaceLoRABackend | None = None
@@ -121,6 +123,8 @@ class InferenceScheduler:
                 f"ws_inference_prefix_cached_tokens_total {self._prefix_cached_tokens}\n"
                 f"ws_inference_prefix_evictions_total {self._prefix_evictions}\n"
                 f"ws_inference_triton_decode_calls_total {self._triton_decode_calls}\n"
+                f"ws_inference_graph_captures_total {self._graph_captures}\n"
+                f"ws_inference_graph_replays_total {self._graph_replays}\n"
                 f"ws_inference_triton_prefill_calls_total {self._triton_prefill_calls}\n"
                 f"ws_inference_prefill_steps_total {self._chunks}\n"
                 f"ws_inference_prefill_tokens_total {self._prefill_tokens}\n"
@@ -147,6 +151,7 @@ class InferenceScheduler:
     def _reset_pool(self) -> None:
         if self._pool is not None:
             self._pool.clear_cache()
+            self._pool.graphs.clear()
             self._pool.storage = None
             self._pool = None
             self._pool_backend = None
@@ -165,12 +170,17 @@ class InferenceScheduler:
             )
         elif self.config.system_prompt:
             prompt = f"{self.config.system_prompt}\n\n{prompt}"
-        tokens = self.tokenizer.encode(prompt)
+        return self.submit_tokens(backend, self.tokenizer.encode(prompt), limit)
+
+    def submit_tokens(self, backend: HuggingFaceLoRABackend, tokens: list[int], limit: int) -> _Pending:
+        """Queue trusted tokenizer output. Callers still own admission and release."""
+        if not tokens or limit < 1:
+            raise ValueError("Empty prompt or invalid output limit")
         window = getattr(backend.model.config, "max_position_embeddings", None)
         budget = self.config.batch_token_budget
         if len(tokens) + limit > min(window or budget, budget):
             raise HTTPException(413, "Prompt plus generation exceeds the serving token budget")
-        item = _Pending(backend, tokens, limit)
+        item = _Pending(backend, tokens.copy(), limit)
         with self._condition:
             self._queue.append(item)
             if self._worker is None:
@@ -189,6 +199,9 @@ class InferenceScheduler:
         # Fallback backends still allocate dense tensors and need padded admission.
         if page and not ContinuousDecoder.supported(first.backend):
             page = 0
+        # The paged decoder advances and terminates each sequence independently.
+        # generate_online still has a single limit for its entire static batch.
+        mixed = bool(page and self.config.mixed_output_limits)
         reserved = sum((len(q.tokens) + q.limit + page - 1) // page for q in active) if page else 0
         longest = max((len(q.tokens) + q.limit for q in active), default=0)
         while len(batch) + len(active) < self.config.batch_size:
@@ -210,7 +223,7 @@ class InferenceScheduler:
                 cost = longest * (len(batch) + len(active) + 1)
             if (
                 item.backend is not first.backend
-                or item.limit != first.limit
+                or (not mixed and item.limit != first.limit)
                 or cost > self.config.batch_token_budget
             ):
                 break
@@ -260,6 +273,7 @@ class InferenceScheduler:
             pool,
             self.config.prefill_chunk_tokens,
             paged_attention_backend=self.config.paged_attention_backend,
+            decode_cuda_graphs=self.config.decode_cuda_graphs,
         )
         failed = False
         try:
@@ -288,6 +302,7 @@ class InferenceScheduler:
         p_evictions = pool.prefix_evictions if pool else 0
         steps = partial = interleaved = tokens = 0
         t_dec = t_pre = 0
+        captures = replays = 0
         while batch:
             with self._condition:
                 self._active = len(batch)
@@ -306,6 +321,9 @@ class InferenceScheduler:
                     self._prefix_cached_tokens += pool.prefix_cached_tokens - p_tokens
                     self._prefix_evictions += pool.prefix_evictions - p_evictions
                     self._triton_decode_calls += decoder.triton_decode_calls - t_dec
+                    self._graph_captures += decoder.graph_captures - captures
+                    self._graph_replays += decoder.graph_replays - replays
+                    captures, replays = decoder.graph_captures, decoder.graph_replays
                     self._triton_prefill_calls += decoder.triton_prefill_calls - t_pre
                     self._chunks += decoder.prefill_steps - steps
                     self._partial += decoder.partial_chunks - partial
@@ -318,7 +336,9 @@ class InferenceScheduler:
                     steps, partial = decoder.prefill_steps, decoder.partial_chunks
                     interleaved, tokens = decoder.interleaved, decoder.prefill_tokens
             for i in sorted(done, reverse=True):
-                batch.pop(i).result.set_result(done[i])
+                request = batch.pop(i)
+                request.output_ids = decoder.completed_ids.get(i)
+                request.result.set_result(done[i])
             with self._condition:
                 self._active = len(batch)
                 if not batch:

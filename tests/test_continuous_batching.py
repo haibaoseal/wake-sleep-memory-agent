@@ -100,6 +100,35 @@ def test_eos_releases_slot_before_longer_row_finishes(qwen):
     assert "ws_inference_decode_iterations_total 5\n" in scheduler.metrics()
 
 
+@pytest.mark.parametrize("enabled,eligible", [(True, True), (False, True), (True, False)])
+def test_paged_mixed_limits_and_static_fallback(qwen, enabled, eligible):
+    qwen.model.generation_config.eos_token_id = []
+    if not eligible:
+        qwen.temperature = 0.1
+        qwen.generate_online = lambda prompts, limit: [("fallback", 0.9, float(limit)) for _ in prompts]
+    scheduler = InferenceScheduler(
+        qwen,
+        APIConfig(
+            continuous_batching=True,
+            kv_page_size=2,
+            batch_size=3,
+            batch_wait_ms=0,
+            batch_token_budget=12,
+            mixed_output_limits=enabled,
+        ),
+    )
+    with scheduler._condition:
+        a, b, c = [scheduler.submit_tokens(qwen, [token], limit) for token, limit in ((2, 1), (3, 5), (4, 4))]
+    for item in (a, b, c):
+        scheduler.wait(item)
+    if eligible:
+        assert [a.output_ids, b.output_ids, c.output_ids] == [(2,), (3,) * 5, (4,) * 4]
+    else:
+        assert [item.result.result()[-1] for item in (a, b, c)] == [1.0, 5.0, 4.0]
+    # Rounded reservations cost 2+6+6. The third must wait for the first.
+    assert [item.batch_size for item in (a, b, c)] == ([2, 2, 2] if eligible and enabled else [1, 1, 1])
+
+
 def test_refill_respects_live_padded_budget(qwen):
     qwen.model.generation_config.eos_token_id = [0, 2]
     scheduler = InferenceScheduler(

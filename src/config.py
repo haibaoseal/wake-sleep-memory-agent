@@ -127,6 +127,8 @@ class APIConfig(BaseModel):
     prefill_chunk_tokens: int = Field(default=0, ge=0)
     paged_attention_backend: Literal["auto", "triton", "gather"] = "auto"
     prefix_caching: bool = False
+    mixed_output_limits: bool = True
+    decode_cuda_graphs: bool = False
     system_prompt: str = ""
     batch_size: int = Field(default=0, ge=0, le=32)
     batch_token_budget: int = Field(default=4096, ge=1)
@@ -148,6 +150,10 @@ class APIConfig(BaseModel):
             raise ValueError("Chunked prefill requires kv_page_size")
         elif self.prefix_caching:
             raise ValueError("Prefix caching requires kv_page_size")
+        if self.decode_cuda_graphs and (
+            not self.prefix_caching or self.paged_attention_backend != "triton"
+        ):
+            raise ValueError("CUDA graphs require a retained prefix pool and the explicit Triton backend")
         return self
 
 

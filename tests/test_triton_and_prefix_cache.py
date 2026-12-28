@@ -64,6 +64,62 @@ def _build_tiny_qwen(tmp_path, device: str = "cpu", dtype_str: str = "float32"):
     return backend
 
 
+def test_graph_shape_and_config_limits():
+    from src.wake_engine.paged_graph import graph_key
+
+    assert [graph_key(1, 1, p) for p in (31, 32, 63, 64, 129)] == [
+        (1, 1, 31),
+        (1, 1, 63),
+        (1, 1, 63),
+        (1, 1, 128),
+        None,
+    ]
+    assert graph_key(9, 1, 2) is None and graph_key(2, 65, 1) is None
+    with pytest.raises(ValueError, match="CUDA graphs require"):
+        APIConfig(decode_cuda_graphs=True)
+    with pytest.raises(ValueError, match="CUDA graphs require"):
+        APIConfig(
+            continuous_batching=True,
+            batch_size=4,
+            kv_page_size=16,
+            prefix_caching=True,
+            decode_cuda_graphs=True,
+            paged_attention_backend="gather",
+        )
+
+
+@pytest.mark.skipif(not triton_available(), reason="Requires CUDA GPU and OpenAI Triton")
+def test_graph_replay_refreshes_positions_pages_suffix_and_row_order(tmp_path):
+    qwen = _build_tiny_qwen(tmp_path, device="cuda", dtype_str="bfloat16")
+    qwen.model.generation_config.eos_token_id = []
+
+    def execute(graph):
+        pool = PagePool(4096, 16, prefix_caching=True)
+        decoder = ContinuousDecoder(qwen, pool, 256, "triton", decode_cuda_graphs=graph)
+        results = []
+        for n in (32, 32, 496, 496, 1008, 1008, 32):
+            prefix = [6, 7] * (n // 2)
+            for tokens in ((2, 3), (4, 5), (3, 2)):
+                arrivals = [(prefix + [tokens[0]], 4), (prefix + [tokens[1], 4, 3], 2)]
+                for _ in range(30):
+                    done = decoder.step(arrivals)
+                    arrivals = []
+                    for i in sorted(done):
+                        results.append((i, decoder.completed_ids[i], done[i][1]))
+                    if not decoder.rows:
+                        break
+                assert not decoder.rows and pool.used == 0
+            pool.clear_cache()
+        if graph:
+            assert decoder.graph_replays > decoder.graph_captures > 0
+            assert len(pool.graphs.entries) <= 32
+        decoder.close()
+        assert pool.graphs.owner is None and not pool.graphs.entries
+        return results
+
+    assert execute(False) == execute(True)
+
+
 def test_prefix_cache_config_requires_kv_page_size() -> None:
     with pytest.raises(ValueError, match="Prefix caching requires kv_page_size"):
         APIConfig(continuous_batching=True, batch_size=2, prefix_caching=True)
@@ -147,9 +203,7 @@ def test_prefix_cache_always_leaves_at_least_one_uncached_token() -> None:
     pool.release(t2)
 
 
-def test_prefix_cache_end_to_end_qwen2_cpu_matches_uncached_and_skips_prefill(
-    tmp_path, monkeypatch
-) -> None:
+def test_prefix_cache_end_to_end_qwen2_cpu_matches_uncached_and_skips_prefill(tmp_path, monkeypatch) -> None:
     torch = pytest.importorskip("torch")
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     qwen = _build_tiny_qwen(tmp_path, device="cpu", dtype_str="float32")
@@ -286,9 +340,13 @@ def test_triton_paged_decode_and_prefill_match_reference(
         assert (out_prefill[b, :pad_left] == 0).all()
 
     q_dec = torch.randn((batch, h_q, 1, head_dim), device="cuda", dtype=dtype)
-    seq_lens = torch.tensor([p + c for p, c in zip(priors, chunks, strict=True)], device="cuda", dtype=torch.int32)
+    seq_lens = torch.tensor(
+        [p + c for p, c in zip(priors, chunks, strict=True)], device="cuda", dtype=torch.int32
+    )
     for splits in (None, 1, 4):
-        out_dec = paged_attention_decode(q_dec, k_cache, v_cache, bt, seq_lens, scale, page_size, num_splits=splits)
+        out_dec = paged_attention_decode(
+            q_dec, k_cache, v_cache, bt, seq_lens, scale, page_size, num_splits=splits
+        )
         for b, (pr, ch) in enumerate(zip(priors, chunks, strict=True)):
             ref = _ref_attention(q_dec[b], full_k[b], full_v[b], pr + ch - 1, scale)
             assert (out_dec[b].float() - ref).abs().max().item() < tol

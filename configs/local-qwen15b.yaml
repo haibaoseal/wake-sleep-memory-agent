@@ -26,6 +26,8 @@ api:
   prefill_chunk_tokens: ${WS_PREFILL_CHUNK_TOKENS:-1024}
   paged_attention_backend: ${WS_PAGED_ATTN_BACKEND:-auto}
   prefix_caching: ${WS_PREFIX_CACHING:-false}
+  mixed_output_limits: ${WS_MIXED_OUTPUT_LIMITS:-true}
+  decode_cuda_graphs: ${WS_DECODE_CUDA_GRAPHS:-false}
   batch_size: 8
   batch_token_budget: 4096
   batch_wait_ms: 3
