@@ -100,6 +100,20 @@ class _Graph:
     staging: Any
 
 
+def project_logits(hidden: Any, head: Any, precise: bool) -> Any:
+    """Keep FP32 accumulators through argmax to avoid BF16 rounding ties.
+
+    Opt-in only for plain, bias-free CUDA heads. No FP32 weight copy.
+    """
+    if not precise:
+        return head(hidden)
+    import torch
+
+    if head.bias is not None or hidden.dtype != torch.bfloat16 or not hidden.is_cuda:
+        raise ValueError("Precise projection requires an unbiased CUDA BF16 linear head")
+    return torch.mm(hidden, head.weight.T, out_dtype=torch.float32)
+
+
 class PackedModel:
     """No parameter replacement, training, adapter sharing or model mutation."""
 
@@ -125,9 +139,10 @@ class PackedModel:
             and all(p.device == model.device and p.dtype == model.dtype for p in model.parameters())
         )
 
-    def __init__(self, model: Any, storage: Any, penalty: float) -> None:
+    def __init__(self, model: Any, storage: Any, penalty: float, *, precise_head: bool = False) -> None:
         import torch
 
+        self.precise_head = precise_head
         self.model = model
         self.storage = storage
         self.penalty = penalty
@@ -240,7 +255,7 @@ class PackedModel:
             x = x.index_select(0, tails)
             residual = residual.index_select(0, tails)
         _, x = self._norm(x, residual, self.model.model.norm.weight)
-        scores = self.model.lm_head(x)
+        scores = project_logits(x, self.model.lm_head, self.precise_head)
         return greedy(scores) if self.penalty == 1.0 else scores
 
     def _capture(self, shape: Shape, inputs: Any) -> _Graph:

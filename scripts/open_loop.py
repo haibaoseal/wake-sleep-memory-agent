@@ -266,7 +266,19 @@ def main():
     ap.add_argument("--rounds", type=int, default=3)
     ap.add_argument("--seed", type=int, default=301)
     ap.add_argument("--seeds", nargs="+", type=int)
-    known = [*WORKLOADS, "essay", "paced", "azure", "shift", "fresh", "open", "flood", "switch", "check"]
+    known = [
+        *WORKLOADS,
+        "minute",
+        "essay",
+        "paced",
+        "azure",
+        "shift",
+        "fresh",
+        "open",
+        "flood",
+        "switch",
+        "check",
+    ]
     ap.add_argument("--cases", nargs="+", choices=known, default=known)
     ap.add_argument("--route-sweep", action="store_true", help="Generate matched single-token load levels")
     ap.add_argument("--port", type=int, default=19085)

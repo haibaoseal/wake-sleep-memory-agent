@@ -557,7 +557,12 @@ class ContinuousDecoder:
         if self.generation_path != "standard" and use_triton and self.decode_cuda_graphs:
             model = self.backend.model
             if pool.packed_model is None and PackedModel.supports(model):
-                pool.packed_model = PackedModel(model, pool.storage, self.penalty)
+                pool.packed_model = PackedModel(
+                    model,
+                    pool.storage,
+                    self.penalty,
+                    precise_head=self.assistant is not None and self.assistant.precise_head,
+                )
             if pool.packed_model is not None:
                 return self._packed_advance(pool, pool.packed_model)
         decode = [i for i, row in enumerate(self.rows) if row.output]

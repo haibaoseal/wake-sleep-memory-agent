@@ -2,6 +2,7 @@
 
 from scripts.open_loop_worker import BATCH, BLOCK, POOL, PREFILL, Wake
 from src.api.inference import InferenceScheduler
+from src.api.remaining import ForecastScheduler
 from src.config import APIConfig
 from src.wake_engine.agent import HuggingFaceLoRABackend
 from src.wake_engine.continuous import ContinuousDecoder
@@ -22,14 +23,16 @@ class IsolatedWake(Wake):
         cfg.repetition_penalty = 1.0
         if not ContinuousDecoder.supported(self.backend) or not PackedModel.supports(self.backend.model):
             raise RuntimeError("Need unmodified local BF16 Qwen2 on GPU")
+        minute = arm in ("precise", "predict")
         if arm != "direct":
             aux = HuggingFaceLoRABackend(draft, load_in_4bit=False, temperature=0.0)
             if aux.tokenizer.get_vocab() != self.backend.tokenizer.get_vocab():
                 raise ValueError("Token ID mismatch")
             self.assistant = NeuralDraft(
                 aux.model,
-                Horizon(fixed=arm in ("fixed2", "staged"), detect=arm == "device"),
-                staged=arm == "staged",
+                Horizon(fixed=minute or arm in ("fixed2", "staged"), detect=arm == "device"),
+                staged=minute or arm == "staged",
+                precise_head=minute,
             )
         settings = APIConfig(
             continuous_batching=True,
@@ -47,7 +50,8 @@ class IsolatedWake(Wake):
             paged_attention_backend="triton",
             queue_timeout_ms=120000,
         )
-        self.queue = InferenceScheduler(self.backend, settings, assistant=self.assistant)
+        scheduler = ForecastScheduler if arm == "predict" else InferenceScheduler
+        self.queue = scheduler(self.backend, settings, assistant=self.assistant)
 
     def stats(self):
         values = super().stats()
@@ -55,10 +59,24 @@ class IsolatedWake(Wake):
             values.update(self.assistant.policy.stats())
             for key in ("staged_calls", "staged_tokens", "staged_captures"):
                 values[key] = self.assistant.policy.counts[key]
+        if isinstance(self.queue, ForecastScheduler):
+            for k in (
+                "est_n",
+                "est_abs",
+                "cap_abs",
+                "live_n",
+                "live_abs",
+                "live_cap_abs",
+                "moves",
+                "crossings",
+            ):
+                values[k] = self.queue.observations[k]
         return values
 
     async def reset(self):
         await super().reset()
+        if isinstance(self.queue, ForecastScheduler):
+            self.queue.reset_forecast()
         if self.queue.snapshot()["cached_pages"]:
             raise RuntimeError("Unexpected KV prefix reuse")
         if self.assistant:

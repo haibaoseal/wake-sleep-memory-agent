@@ -53,12 +53,15 @@ def _accept_kernel() -> Any:
 class NeuralDraft:
     """Separate KV storage, identical logical page ownership, no persistent token index."""
 
-    def __init__(self, model: Any, policy: Horizon, *, staged: bool = False) -> None:
+    def __init__(
+        self, model: Any, policy: Horizon, *, staged: bool = False, precise_head: bool = False
+    ) -> None:
         if not PackedModel.supports(model):
             raise ValueError("Assistant requires an unmodified BF16 CUDA Qwen2")
         self.model = model
         self.policy = policy
         self.staged = staged
+        self.precise_head = precise_head
         self.stops = (-1, -1)
         self.runner: PackedModel | None = None
         self.pool: PagePool | None = None

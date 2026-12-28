@@ -1,0 +1,42 @@
+{
+  "arms": {
+    "base": {
+      "another_row": 6,
+      "example_values": 72,
+      "faithful": 305,
+      "invalid": 175,
+      "one_correct": 116,
+      "requests": 709,
+      "wrong_pair": 229
+    },
+    "precise": {
+      "another_row": 4,
+      "example_values": 73,
+      "faithful": 320,
+      "invalid": 172,
+      "one_correct": 107,
+      "requests": 709,
+      "wrong_pair": 217
+    },
+    "predict": {
+      "another_row": 4,
+      "example_values": 71,
+      "faithful": 319,
+      "invalid": 174,
+      "one_correct": 109,
+      "requests": 709,
+      "wrong_pair": 216
+    },
+    "v1": {
+      "another_row": 6,
+      "example_values": 72,
+      "faithful": 304,
+      "invalid": 172,
+      "one_correct": 116,
+      "requests": 709,
+      "wrong_pair": 233
+    }
+  },
+  "distinct": 709,
+  "trace": "d640814ae74cef24094d0f3bb0bd14db6f09d9bb4e50a4301a71941bdd18597c"
+}

@@ -336,6 +336,11 @@ class InferenceScheduler:
                         private.counts["empty"] + private.counts["bypass"]
                     )
 
+    def _progress(
+        self, active: list[_Pending], decoder: ContinuousDecoder, completed: list[_Pending]
+    ) -> None:
+        """Scheduler hook after decoding, before refilling slots. Runs on the worker."""
+
     def _drive(self, batch: list[_Pending], decoder: ContinuousDecoder) -> None:
         new = batch.copy()
         pool = decoder.pool
@@ -391,10 +396,13 @@ class InferenceScheduler:
                     t_dec, t_pre = decoder.triton_decode_calls, decoder.triton_prefill_calls
                     steps, partial = decoder.prefill_steps, decoder.partial_chunks
                     interleaved, tokens = decoder.interleaved, decoder.prefill_tokens
+            completed = []
             for i in sorted(done, reverse=True):
                 request = batch.pop(i)
                 request.output_ids = decoder.completed_ids.get(i)
+                completed.append(request)
                 request.result.set_result(done[i])
+            self._progress(batch, decoder, completed)
             with self._condition:
                 self._active = len(batch)
                 if not batch:
