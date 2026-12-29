@@ -157,7 +157,10 @@ async def trial(client, trace, warm=False):
         r.raise_for_status()
         before = await r.json()
     rows = trace["prompts"]
-    bodies = [encode({k: row[k] for k in ("ids", "limit", "rid")}) for row in rows]
+    bodies = [
+        encode(row["lookup"] if "lookup" in row else {k: row[k] for k in ("ids", "limit", "rid")})
+        for row in rows
+    ]
 
     async def one(i, row):
         at = 0 if warm else row["at"]
@@ -166,15 +169,20 @@ async def trial(client, trace, warm=False):
         actual = time.monotonic()
         result = {k: v for k, v in row.items() if k in {"rid", "limit", "expected"}}
         result.update(at=at, lag_ms=round((actual - planned) * 1000, 3), tokens=len(row["ids"]))
+        lookup = "lookup" in row
         try:
             async with client.post(
-                "/generate", data=bodies[i], headers={"Content-Type": "application/json"}
+                "/v1/lookup/inventory" if lookup else "/generate",
+                data=bodies[i],
+                headers={"Content-Type": "application/json"},
             ) as r:
                 raw = await r.read()
                 finish = time.monotonic()
                 r.raise_for_status()
                 payload = json.loads(raw)
-                if trace.get("natural"):
+                if lookup:
+                    result.update(generated=0, finish="lookup", out=[], record=raw.decode("utf-8"))
+                elif trace.get("natural"):
                     length = len(payload["ids"])
                     reason = "length" if length == row["limit"] else "stop"
                     if length > row["limit"] or payload.get("finish") != reason:
@@ -182,7 +190,8 @@ async def trial(client, trace, warm=False):
                     result.update(generated=length, finish=reason)
                 elif len(payload["ids"]) != row["limit"]:
                     raise ValueError("Output length changed")
-                result.update(out=payload["ids"], worker_ms=payload["worker_ms"])
+                if not lookup:
+                    result.update(out=payload["ids"], worker_ms=payload["worker_ms"])
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
             finish = time.monotonic()
             result["error"] = type(exc).__name__
@@ -268,6 +277,7 @@ def main():
     ap.add_argument("--seeds", nargs="+", type=int)
     known = [
         *WORKLOADS,
+        "contract",
         "minute",
         "essay",
         "paced",

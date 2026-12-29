@@ -82,7 +82,7 @@ def embed(texts, folder, device):
     return F.normalize(pooled, dim=1)
 
 
-def entail(examples, folder, device):
+def entail(examples, folder, device, *, claims=CLAIMS):
     """Test a specific claim and its foil. Cover long premises with overlapping windows."""
     from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
@@ -100,7 +100,7 @@ def entail(examples, folder, device):
     jobs = []
     for idx, (response, topic) in enumerate(examples):
         ids = tok.encode(response, add_special_tokens=False, verbose=False)
-        for j, claim in enumerate(CLAIMS[topic]):
+        for j, claim in enumerate(claims[topic]):
             hypothesis = tok.encode(claim, add_special_tokens=False)
             for part in chunks(ids, 448, 64):
                 tokens = tok.build_inputs_with_special_tokens(part, hypothesis)
@@ -113,18 +113,18 @@ def entail(examples, folder, device):
     return [[round(p, 6) for p in row] for row in result]
 
 
-def assess(keys, args):
+def assess(keys, args, *, descriptions=None, claims=CLAIMS):
     # Tuple fields: same-language topic, stock round (-1 for essay), decoded output.
     # No model labels, launch times or reference completions enter either encoder.
-    anchors = [x[1] for x in ESSAYS + TICKETS]
+    anchors = [x[1] for x in ESSAYS + TICKETS] if descriptions is None else descriptions
     texts = [normalize(v[2]) for v in keys]
     vectors = embed(anchors + texts, args.e5, args.device)
     scores = vectors[len(anchors) :] @ vectors[: len(anchors)].T
     del vectors
     print("Encoded", len(texts), "responses", flush=True)
     essays = [(texts[j], i) for j, (i, r, _) in enumerate(keys) if r == -1]
-    controls = [(statement, i) for i, pair in enumerate(CLAIMS) for statement in pair]
-    nli = entail(controls + essays, args.nli, args.device)
+    controls = [(statement, i) for i, pair in enumerate(claims) for statement in pair]
+    nli = entail(controls + essays, args.nli, args.device, claims=claims)
     pos = len(controls)
     result = {}
     for j, key in enumerate(keys):

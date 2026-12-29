@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Run from the project root in WSL/Linux. No downloads, root privileges or external API.
+set -euo pipefail
+case "${1:---check}" in
+  --check|--pilot|--run) mode=${1:---check} ;;
+  *) echo 'Usage: bash scripts/run_contract.sh [--check|--pilot|--run]' >&2; exit 2 ;;
+esac
+test -f scripts/contract_traces.py || { echo "Run from the project root" >&2; exit 2; }
+: "${W:?Wake Python}" "${V:?vLLM Python}" "${MODEL:?target checkpoint}" "${DRAFT:?assistant checkpoint}"
+: "${SOURCE:?path to AzureLLMInferenceTrace_conv.csv}"
+export HF_HUB_OFFLINE=1 VLLM_NO_USAGE_STATS=1 DO_NOT_TRACK=1 HF_HUB_DISABLE_TELEMETRY=1
+export VLLM_USE_FLASHINFER_SAMPLER=0 OMP_NUM_THREADS=4 TOKENIZERS_PARALLELISM=false
+port="${PORT:-19187}"
+[[ $port =~ ^[1-9][0-9]{3,4}$ ]] && (( port >= 1024 && port <= 65535 )) || { echo "Invalid port" >&2; exit 2; }
+command -v curl >/dev/null
+for py in "$W" "$V"; do
+  "$py" - "$V" "$py" <<'PY'
+import importlib.metadata as m
+import sys
+expected = {"torch":"2.11.0", "triton":"3.6.0", "fastapi":"0.136.3", "uvicorn":"0.49.0"}
+if sys.argv[1]==sys.argv[2]:
+    expected.update(vllm="0.23.0", transformers="4.57.6")
+else:
+    expected.update(transformers="4.49.0")
+for dep,v in expected.items():
+    if m.version(dep).split("+")[0] != v:
+        raise SystemExit(f"{dep} {m.version(dep)} does not match {v}")
+PY
+done
+"$W" -B - "$SOURCE" "$MODEL" "$DRAFT" <<'PY'
+from pathlib import Path
+import sys
+from scripts.minute_traces import select
+from scripts.report_contract import COUNTS,STARTS
+from scripts.report_open_loop import require
+source,model,draft=map(Path,sys.argv[1:])
+require([(k,len(b)) for k,b in select(source,rank=1)]==list(zip(STARTS,COUNTS)), "wrong input")
+for root in (model,draft):
+    require((root/"model.safetensors").is_file(), "local checkpoints required")
+require((model/"tokenizer.json").read_bytes()==(draft/"tokenizer.json").read_bytes(), "tokenizer mismatch")
+PY
+echo "Matched runtimes, tokenizer and Azure clocks verified."
+if [[ $mode == --check ]]; then exit 0; fi
+: "${RUN:?new private output directory, outside this checkout}"
+if [[ "$mode" == --run ]]; then
+  : "${E5:?local topic encoder}" "${NLI:?local entailment model}"
+  "$W" -B - "$E5" "$NLI" <<'PY'
+from scripts.audit_natural import E5,NLI,weights
+from pathlib import Path
+import sys
+weights(Path(sys.argv[1]),E5)
+weights(Path(sys.argv[2]),NLI)
+PY
+fi
+umask 077
+"$W" -B - "$RUN" <<'PY'
+import sys
+from pathlib import Path
+out=Path(sys.argv[1]).resolve()
+if out==Path.cwd() or Path.cwd() in out.parents:
+    raise SystemExit("Choose an unused directory outside this checkout")
+out.mkdir(parents=True,exist_ok=False)
+PY
+mkdir "$RUN/raw" "$RUN/logs"
+trace="$RUN/contract.json"
+extra=()
+if [[ $mode == --pilot ]]; then extra=(--pilot); fi
+"$W" -m scripts.contract_traces --source "$SOURCE" --model "$MODEL" --trace "$trace" "${extra[@]}"
+if [[ $mode == --run ]]; then
+  "$W" -B - "$trace" <<'PY'
+import hashlib,sys
+from pathlib import Path
+from scripts.audit_contract import BUNDLE
+if hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest()!=BUNDLE:
+    raise SystemExit("Input mismatch before replay")
+PY
+fi
+sha256sum docs/CONTRACT_PLAN.txt scripts/*.py src/api/*.py src/wake_engine/*.py src/evidence.py "$trace" > "$RUN/frozen.sha256"
+pid=""
+stop_worker() {
+  if [[ -n "$pid" ]]; then
+    kill -TERM "$pid" 2>/dev/null || true
+    wait "$pid" || true
+    pid=""
+  fi
+}
+trap stop_worker EXIT
+trap 'exit 130' INT TERM
+run_block() {
+  local arm="$1" group="$2" py="$W" tag="$1-$2" ready=0
+  local -a selection=()
+  case "$arm" in base|v1) py="$V" ;; esac
+  case "$group" in
+    A) selection=(--seeds 31000 31002 31004) ;;
+    B) selection=(--seeds 31001 31003 31005 --reverse) ;;
+    pilot) ;;
+    *) exit 2 ;;
+  esac
+  sha256sum --quiet -c "$RUN/frozen.sha256"
+  "$W" -S -c 'import socket,sys;s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(("127.0.0.1",int(sys.argv[1])));s.close()' "$port"
+  echo "$(date -Is) Starting $tag" | tee -a "$RUN/cycle.log"
+  "$py" -m scripts.isolated_worker --engine "$arm" --model "$MODEL" --draft "$DRAFT" --natural --port "$port" >"$RUN/logs/$tag.log" 2>&1 &
+  pid=$!
+  for _ in {1..240}; do
+    if ! kill -0 "$pid" 2>/dev/null; then break; fi
+    if curl --noproxy '*' --max-time 2 -sf "http://127.0.0.1:$port/stats" >"$RUN/logs/$tag-ready.json"; then ready=1; break; fi
+    sleep 1
+  done
+  if (( !ready )); then tail -n 24 "$RUN/logs/$tag.log"; exit 1; fi
+  "$W" -S -c 'import sys,json;sys.exit(json.load(open(sys.argv[1]))["variant"]!=sys.argv[2])' "$RUN/logs/$tag-ready.json" "$arm"
+  "$V" -m scripts.open_loop --trace "$trace" --output "$RUN/raw" --cases contract --port "$port" "${selection[@]}" | tee "$RUN/logs/$tag-client.log"
+  stop_worker
+}
+if [[ $mode == --pilot ]]; then run_block profile pilot; exit 0; fi
+for arm in v1 precise profile base; do run_block "$arm" A; done
+for arm in base profile precise v1; do run_block "$arm" B; done
+sha256sum --quiet -c "$RUN/frozen.sha256"
+args=(--trace "$trace" --raw "$RUN/raw")
+"$W" -m scripts.audit_contract "${args[@]}" --model "$MODEL" --e5 "$E5" --nli "$NLI" --scores "$RUN/scores.json"
+"$W" -m scripts.report_contract "${args[@]}" --scores "$RUN/scores.json" --source "$SOURCE" --report "$RUN/results.json"

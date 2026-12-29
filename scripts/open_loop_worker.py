@@ -260,6 +260,10 @@ def service(model, variant, *, factory=None, reference=False, natural=False):
             engine.shutdown()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    if natural:
+        from src.api.lookup import router as lookups
+
+        app.include_router(lookups)
 
     @app.get("/stats")
     async def stats():

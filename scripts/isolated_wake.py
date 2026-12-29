@@ -2,7 +2,7 @@
 
 from scripts.open_loop_worker import BATCH, BLOCK, POOL, PREFILL, Wake
 from src.api.inference import InferenceScheduler
-from src.api.remaining import ForecastScheduler
+from src.api.remaining import ForecastScheduler, ProfileScheduler
 from src.config import APIConfig
 from src.wake_engine.agent import HuggingFaceLoRABackend
 from src.wake_engine.continuous import ContinuousDecoder
@@ -23,7 +23,7 @@ class IsolatedWake(Wake):
         cfg.repetition_penalty = 1.0
         if not ContinuousDecoder.supported(self.backend) or not PackedModel.supports(self.backend.model):
             raise RuntimeError("Need unmodified local BF16 Qwen2 on GPU")
-        minute = arm in ("precise", "predict")
+        minute = arm in ("precise", "predict", "profile")
         if arm != "direct":
             aux = HuggingFaceLoRABackend(draft, load_in_4bit=False, temperature=0.0)
             if aux.tokenizer.get_vocab() != self.backend.tokenizer.get_vocab():
@@ -50,7 +50,7 @@ class IsolatedWake(Wake):
             paged_attention_backend="triton",
             queue_timeout_ms=120000,
         )
-        scheduler = ForecastScheduler if arm == "predict" else InferenceScheduler
+        scheduler = {"predict": ForecastScheduler, "profile": ProfileScheduler}.get(arm, InferenceScheduler)
         self.queue = scheduler(self.backend, settings, assistant=self.assistant)
 
     def stats(self):
@@ -60,6 +60,8 @@ class IsolatedWake(Wake):
             for key in ("staged_calls", "staged_tokens", "staged_captures"):
                 values[key] = self.assistant.policy.counts[key]
         if isinstance(self.queue, ForecastScheduler):
+            if isinstance(self.queue, ProfileScheduler):
+                values["rolling_abs"] = self.queue.observations["rolling_abs"]
             for k in (
                 "est_n",
                 "est_abs",

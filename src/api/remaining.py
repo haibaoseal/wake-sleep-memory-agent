@@ -56,6 +56,12 @@ class ForecastScheduler(InferenceScheduler):
         self.progress: dict[_Pending, int] = {}
         self.snapshot32: dict[_Pending, tuple[int, int]] = {}
 
+    def estimate(self, item: _Pending) -> int:
+        return self.forecast.remaining(item.limit)
+
+    def observe(self, item: _Pending, length: int) -> None:
+        self.forecast.append(item.limit, length)
+
     def _progress(
         self, active: list[_Pending], decoder: ContinuousDecoder, completed: list[_Pending]
     ) -> None:
@@ -69,7 +75,7 @@ class ForecastScheduler(InferenceScheduler):
                 self.observations["live_n"] += 1
                 self.observations["live_abs"] += abs(remaining - (n - start))
                 self.observations["live_cap_abs"] += item.limit - n
-            self.forecast.append(item.limit, n)
+            self.observe(item, n)
             self.progress.pop(item, None)
         for q, row in zip(active, decoder.rows, strict=True):
             count = len(row.output)
@@ -87,13 +93,13 @@ class ForecastScheduler(InferenceScheduler):
         pending = line.copy()
         for _ in range(slots):
             first = pending[0]
-            best = self.forecast.remaining(first.limit) + len(first.tokens) // 16
+            best = self.estimate(first) + len(first.tokens) // 16
             pick = 0
             for j, q in enumerate(pending[:12]):
                 gap = max(0.0, q.arrival - first.arrival)
                 if gap > 1.5 or q.result.cancelled() or q.backend is not first.backend:
                     break
-                score = self.forecast.remaining(q.limit) + len(q.tokens) // 16 + int(75 * gap)
+                score = self.estimate(q) + len(q.tokens) // 16 + int(75 * gap)
                 if score + threshold < best:
                     pick, best = j, score
                 if self.passed[q] >= 5:
@@ -117,10 +123,62 @@ class ForecastScheduler(InferenceScheduler):
             self._queue.extend(line)
         batch = super()._take_batch(active)
         for q in batch:
-            self.initial[q] = self.forecast.remaining(q.limit)
+            self.initial[q] = self.estimate(q)
         if self.passed and slots > 0:
             waiting = set(self._queue)
             for q in list(self.passed):
                 if q not in waiting:
                     del self.passed[q]
         return batch
+
+
+class OnlineLength:
+    """Bounded sparse regression on hashed token pairs. Fit only on completed jobs.
+
+    The intercept and coefficients are per-worker, never persisted. This is
+    an experimental single-tenant estimator, not a privacy boundary.
+    """
+
+    def __init__(self) -> None:
+        self.weights = [0.0] * 4096
+        self.intercept = 96.0
+
+    @staticmethod
+    def features(tokens: list[int]) -> set[int]:
+        tail = tokens[-48:]
+        return {((x * 2654435761) ^ (y * 2246822519)) & 4095 for x, y in zip(tail, tail[1:], strict=False)}
+
+    def predict(self, tokens: list[int], limit: int) -> int:
+        value = self.intercept + sum(self.weights[i] for i in self.features(tokens))
+        return max(1, min(limit, round(value)))
+
+    def fit(self, tokens: list[int], length: int) -> None:
+        keys = self.features(tokens)
+        error = length - self.intercept - sum(self.weights[i] for i in keys)
+        step = 0.75 * max(-160.0, min(error, 160.0)) / (1 + len(keys))
+        self.intercept += step
+        for i in keys:
+            self.weights[i] += step
+
+
+class ProfileScheduler(ForecastScheduler):
+    """Estimate admission length without reading any class labels or future requests."""
+
+    def reset_forecast(self) -> None:
+        super().reset_forecast()
+        self.model = OnlineLength()
+        self.baseline: dict[_Pending, int] = {}
+
+    def estimate(self, item: _Pending) -> int:
+        return self.model.predict(item.tokens, item.limit)
+
+    def _take_batch(self, active: list[_Pending]) -> list[_Pending]:
+        batch = super()._take_batch(active)
+        for q in batch:
+            self.baseline[q] = self.forecast.remaining(q.limit)
+        return batch
+
+    def observe(self, item: _Pending, length: int) -> None:
+        self.observations["rolling_abs"] += abs(self.baseline.pop(item) - length)
+        self.model.fit(item.tokens, length)
+        super().observe(item, length)

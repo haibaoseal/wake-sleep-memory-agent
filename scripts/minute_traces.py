@@ -17,7 +17,7 @@ ROUNDS = 6
 FIRST = 27000
 
 
-def select(path):
+def select(path, *, rank=0):
     require(hashlib.sha256(path.read_bytes()).hexdigest() == TRACE_SHA, "Azure trace checksum")
     with path.open(encoding="utf-8") as f:
         records = [
@@ -33,7 +33,7 @@ def select(path):
             blocks[idx].append([j, offset, ctx, gen])
     for r in range(ROUNDS):
         region = range(r * n // ROUNDS, (r + 1) * n // ROUNDS)
-        minute = max(region, key=lambda k: peak([x[1] for x in blocks[k]]))
+        minute = sorted(region, key=lambda k: -peak([x[1] for x in blocks[k]]))[rank]
         yield minute, blocks[minute]
 
 

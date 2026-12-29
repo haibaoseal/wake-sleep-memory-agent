@@ -20,6 +20,7 @@ from starlette.concurrency import run_in_threadpool
 
 from src.api.console import router as console_routes
 from src.api.inference import InferenceScheduler, QueryInference
+from src.api.lookup import router as lookup_routes
 from src.config import AppConfig, load_config
 from src.eval_gate.mab_adapter import MABAdapter
 from src.eval_gate.promoter import PromotionDecision, ShadowPromoter
@@ -894,6 +895,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     )
     app.state.service = service
     app.include_router(console_routes)
+    app.include_router(lookup_routes, dependencies=[Depends(_verify_api_key)])
 
     @app.get("/v1/ops/summary", dependencies=[Depends(_verify_api_key)])
     def summary() -> dict[str, Any]:

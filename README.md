@@ -1,6 +1,26 @@
 # Wake-Sleep Memory Agent
 
-[Operator console](#2-run-the-api-and-submit-asynchronous-sleep-tasks) · [GPU measurements](docs/SERVING_AUDIT.md) · [Open-loop comparison with vLLM](docs/OPEN_LOOP.md)
+[![CI](https://github.com/haibaoseal/wake-sleep-memory-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/haibaoseal/wake-sleep-memory-agent/actions/workflows/ci.yml)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
+[Run locally](#local-setup-and-api-usage) · [Serving audit](docs/SERVING_AUDIT.md) · [Latest replay](docs/CONTRACT.md) · [Earlier measurements](#earlier-serving-experiments)
+
+Wake serves a memory-backed answer from an active snapshot. Sleep consolidates updates in the background, tests the candidate and checks the snapshot version before publishing it. A separate single-GPU lab measures how scheduling, draft decoding and numerical precision affect the answers returned under load.
+
+| Goal | Start here |
+|---|---|
+| Try the service | Start the [local API and console](#2-run-the-api-and-submit-asynchronous-sleep-tasks) with the mock backend. No GPU or account required. |
+| Check a release | Run `python -m scripts.report_contract` from a checkout with Python 3.11+. The standard library is sufficient. Add `--require-pass` to fail a missed serving goal. |
+| Inspect a burst | Download the [offline timeline](docs/Contract-Review.html) and open it locally. Switch between text generation and all requests. |
+| Reproduce on GPU | Read the [comparison rules](docs/CONTRACT.md) and run `bash scripts/run_contract.sh --check` in the two configured environments. |
+
+**[Serving under a quality constraint](docs/CONTRACT.md)** · Wake FIFO did not clear all predeclared thresholds. On 1,663 generated answers per arm, FIFO changed median scheduled P95 by −16.9% and on-time qualified answers/s by +0.2% vs default vLLM. Against one-step drafting those differences were −19.1% and +0.7%. Pooling the full durations reverses the narrow throughput lead over default vLLM. FIFO had 1,000 on-time qualified answers against 1,011.
+
+### Earlier serving experiments
+
+<details>
+<summary>How the serving stack evolved, from short outputs to minute-long bursts</summary>
 
 **[Minute-scale replay and answer quality](docs/MINUTES.md)** · What fits inside a one-second budget? On 8,492 timed requests, predicted Wake cut median short-task P95 from 379.2 to 161.3 ms against default vLLM. Its quality-qualified throughput rose 4.4% against default and 2.9% against native one-step drafting. The required gain was over 5% against each. **No arm reached 70% quality.** On the same precision path FIFO had higher goodput than predictive scheduling. These are synthetic requests at original Azure arrival times, with all three task families tied to declared caps.
 
@@ -18,11 +38,9 @@ Open [Minute-Review.html](docs/Minute-Review.html) locally to vary the deadlines
 
 **[Earlier open-arrival campaign](docs/OPEN_LOOP.md)** · On Qwen2.5-1.5B-Instruct, independent per-row limits and CUDA graph replay reduced mixed-length P95 from 14,794 to 478 ms. vLLM 0.23.0 reached 269 ms and led P95 on all six primary workloads. In a separate warmed, single-token routing test at 80 requests/s, Wake-Sleep reached 17.84 ms P50 versus 22.46 ms for vLLM, winning 6/6 pairs with identical labels. P95 won only 4/6. [Recompute the metrics offline](scripts/report_open_loop.py) with `python -m scripts.report_open_loop`.
 
-![Seven measured decode paths on the same inputs. The active service in this screenshot uses the mock backend.](docs/console.png)
+</details>
 
-[![CI](https://github.com/haibaoseal/wake-sleep-memory-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/haibaoseal/wake-sleep-memory-agent/actions/workflows/ci.yml)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+![Seven measured decode paths on the same inputs. The active service in this screenshot uses the mock backend.](docs/console.png)
 
 **[Serving audit and operational guide](docs/SERVING_AUDIT.md)** · Verify the published comparisons with `python scripts/verify_serving_audit.py`. At B16/T2048, grouped Triton took 120.83 µs versus 324.75 µs for copy-avoiding GQA after a paged gather, and 124.93 µs with already-contiguous KV. In four paired HTTP trials with an initially empty prefix cache, caching raised median throughput 46.6% on repeated context. All 256 paired outputs matched. The new drain, purge and resume endpoints are opt-in.
 
@@ -112,6 +130,20 @@ curl -X POST http://127.0.0.1:8080/v1/wake/query -H "Content-Type: application/j
   -d '{"question":"What is the deployment region of Project Nightingale?","use_parametric_bridge":true}'
 curl http://127.0.0.1:8080/metrics
 ```
+
+### Typed inventory lookup
+
+When the caller already knows the key and the table schema, it can request a checked projection through the same API authentication dependency as `/v1/wake/query`. The caller supplies its own rows. The service never reads the memory database or asks a model to infer a value. Free-form chat requests are never silently redirected.
+
+```bash
+# Local development. If authentication is enabled, use the configured bearer header.
+curl -fsS http://127.0.0.1:8080/v1/lookup/inventory \
+  -H 'Content-Type: application/json' \
+  -d '{"key":"007","rows":["007 | 52 | 8","7 | 16 | 1"]}'
+# {"stock":52,"reserved":8}
+```
+
+Each row has a job identifier, stock and reserved quantity. Keep identifiers as ASCII digit strings so leading zeroes survive. The endpoint accepts 1–128 rows up to 80 characters each. All cells are 1–16 ASCII digits after trimming spaces and tabs. Quantities must satisfy `0 <= reserved <= stock <= 2**53 - 1`. An unknown job, duplicate key or malformed row anywhere in the table yields HTTP 422. A failed lookup does not fall back to generation.
 
 ### 3. Single-GPU inference and concurrency
 

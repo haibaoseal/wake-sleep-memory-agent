@@ -113,3 +113,8 @@ jobs:
           python -m scripts.review_minutes --check
           python -m scripts.stock_probe
           python -m scripts.prompt_ablation
+          bash -n scripts/run_contract.sh
+          python -m scripts.report_contract
+          python -m scripts.contract_sample --labels reports/perf/contract_labels.json
+          python -m scripts.contract_drift
+          python -m scripts.review_contract --check
