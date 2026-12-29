@@ -33,13 +33,14 @@ def _accept_kernel() -> Any:
         EOS_A: tl.constexpr = -1,
         EOS_B: tl.constexpr = -1,
         FIELDS: tl.constexpr = 2,
+        SKIP_ALT: tl.constexpr = False,
     ):
         # One program per row. Reject everything from the first mismatch,
         # take the target correction (or bonus) and never emit past the limit.
         r = tl.program_id(0)
         i = tl.arange(0, 4)
         out = r * (2 + 4 * FIELDS)
-        pos = (r * (K + 1) + i) * FIELDS
+        pos = (r * (K + 1) + i) * (2 if SKIP_ALT else FIELDS)
         winner = tl.load(scores + pos, mask=i <= K, other=-1.0)
         logp = tl.load(scores + pos + 1, mask=i <= K, other=0.0)
         proposal = tl.load(ids + r * 3 + i, mask=i < K, other=-1)
@@ -55,7 +56,7 @@ def _accept_kernel() -> Any:
         tl.store(result + out + 2 + FIELDS * i, tl.where(i <= first, winner, -1.0))
         tl.store(result + out + 3 + FIELDS * i, tl.where(i <= first, logp, 0.0))
 
-        if FIELDS == 5:
+        if FIELDS == 5 and not SKIP_ALT:
             for extra in tl.static_range(2, 5):
                 x = tl.load(scores + pos + extra, mask=i <= first, other=0.0)
                 tl.store(result + out + 2 + FIELDS * i + extra, x)
@@ -75,6 +76,7 @@ class NeuralDraft:
         precise_head: bool = False,
         stable: bool = False,
         guard: bool = False,
+        compact: bool = False,
     ) -> None:
         if not PackedModel.supports(model):
             raise ValueError("Assistant requires an unmodified BF16 CUDA Qwen2")
@@ -84,6 +86,9 @@ class NeuralDraft:
         self.precise_head = precise_head
         self.stable = stable
         self.guard = guard
+        self.compact = compact
+        if compact and not stable:
+            raise ValueError("Compact path requires pinned reductions")
         self.risks: Counter[str] = Counter()
         self.fields = 5 if guard else 2
         self.stops = (-1, -1)
@@ -111,11 +116,11 @@ class NeuralDraft:
         self.purge()
         aux = PagePool(pool.capacity * PAGE, PAGE)
         aux.allocate(self.model)
-        self.runner = PackedModel(self.model, aux.storage, 1.0)
+        self.runner = PackedModel(self.model, aux.storage, 1.0, proposal_only=self.compact)
         self.ids = torch.empty((MAX_ROWS, 3), device=target.device, dtype=torch.int32)
         self.limit = torch.empty(MAX_ROWS, device=target.device, dtype=torch.int32)
         self.limits_host = torch.empty_like(self.limit, device="cpu", pin_memory=True)
-        self.out = torch.empty((MAX_ROWS, 2 + 4 * self.fields), device=target.device, dtype=torch.float32)
+        self.out = torch.zeros((MAX_ROWS, 2 + 4 * self.fields), device=target.device, dtype=torch.float32)
         self.host = torch.empty_like(self.out, device="cpu", pin_memory=True)
         self.pool = pool
 
@@ -155,7 +160,7 @@ class NeuralDraft:
             if not available:
                 break
         if chunks:
-            aux = plan(pool, cursors, chunks, False, reserved=True)
+            aux = plan(pool, cursors, chunks, False, reserved=True, compact=self.compact)
             _, cold = self.runner.replay_packet(aux, 3)
             c = self.policy.counts
             c["staged_calls"] += 1
@@ -181,7 +186,7 @@ class NeuralDraft:
             raise ValueError("Uninitialized or invalid assistant call")
         start = time.perf_counter_ns()
         n = len(rows)
-        packet = plan(pool, rows, [[r.output[-1]] + [0] * k for r in rows], False)
+        packet = plan(pool, rows, [[r.output[-1]] + [0] * k for r in rows], False, compact=self.compact)
         cursors = [_Cursor(BlockTable(r.table.pages, r.draft_upto)) for r in rows]
         inputs = [(r.prompt + r.output)[r.draft_upto :] for r in rows]
         count = self.policy.counts
@@ -191,13 +196,30 @@ class NeuralDraft:
         self.limit[:n].copy_(self.limits_host[:n], non_blocking=True)
         captures = 0
         for j in range(k):
-            aux = plan(pool, cursors, inputs if not j else [[0] for _ in rows], False, reserved=True)
+            aux = plan(
+                pool,
+                cursors,
+                inputs if not j else [[0] for _ in rows],
+                False,
+                reserved=True,
+                compact=self.compact,
+            )
             results, cold = self.runner.replay_packet(aux, j, proposals=self.ids[:n, j - 1] if j else None)
             captures += cold
             self.ids[:n, j].copy_(results[:n, 0])
-        scores, cold = target.replay_packet(packet, 0, depth=k, proposals=self.ids[:n, :k])
+        fast = self.guard and self.compact and not any(r.guard.armed and r.guard.edits < 4 for r in rows)
+        scores, cold = target.replay_packet(packet, 0, depth=k, proposals=self.ids[:n, :k], primary_only=fast)
         _accept_kernel()[(n,)](
-            self.ids, scores, self.limit, self.out, k, self.stops[0], self.stops[1], self.fields, num_warps=1
+            self.ids,
+            scores,
+            self.limit,
+            self.out,
+            k,
+            self.stops[0],
+            self.stops[1],
+            self.fields,
+            fast,
+            num_warps=1,
         )
         self.host[:n].copy_(self.out[:n], non_blocking=True)
         torch.cuda.current_stream().synchronize()
@@ -217,5 +239,10 @@ class NeuralDraft:
             end = r.table.length - (k + 1) + take
             r.draft_upto = min(end, r.table.length - 1)
             pool.trim_uncommitted(r.table, end)
-            out.append([rec[j : j + self.fields] for j in range(2, 2 + self.fields * take, self.fields)])
+            out.append(
+                [
+                    rec[j : j + (2 if fast else self.fields)]
+                    for j in range(2, 2 + self.fields * take, self.fields)
+                ]
+            )
         return out, cold

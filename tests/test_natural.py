@@ -43,9 +43,11 @@ def test_exact_field_and_untruncated_chunks():
         list(chunks([0], 1, 1))
 
 
-def test_staging_uses_only_committed_pages_and_one_packet():
+@pytest.mark.parametrize("compact", [False, True])
+def test_staging_uses_only_committed_pages_and_one_packet(compact):
     assistant = NeuralDraft.__new__(NeuralDraft)
     assistant.staged = True
+    assistant.compact = compact
     assistant.policy = Horizon(fixed=True)
     pool = PagePool(2048, 16)
     assistant.pool = pool

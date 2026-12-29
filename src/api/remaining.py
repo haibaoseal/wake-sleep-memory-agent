@@ -222,3 +222,36 @@ class QualityScheduler(ProfileScheduler):
         self.observations["proxy_misses"] += 1 - viable
         self.health.setdefault(self.cohort.pop(item), deque(maxlen=32)).append(viable)
         super().observe(item, length)
+
+
+class NeighborhoodScheduler(QualityScheduler):
+    """Shrink the median of similar recent completions toward the full-window estimate.
+
+    A worker holds at most 96 hashed suffix sets. Labels and future queue entries
+    are unavailable. Old and new forecasts are compared only after completion.
+    """
+
+    def reset_forecast(self) -> None:
+        super().reset_forecast()
+        self.recent: deque[tuple[set[int], int]] = deque(maxlen=96)
+
+    def estimate(self, item: _Pending) -> int:
+        from statistics import median
+
+        prior = self.forecast.remaining(item.limit)
+        if len(self.recent) < 8:
+            return prior
+        indices = OnlineLength.features(item.tokens)
+        if not indices:
+            return prior
+        # Fixed history bounds the work and memory. Use completion order for ties.
+        matches = [(len(indices & sig) / max(len(indices), len(sig)), n) for sig, n in self.recent]
+        neighbors = [n for score, n in sorted(matches, key=lambda p: -p[0])[:7] if score >= 0.55]
+        if not neighbors:
+            return prior
+        count = len(neighbors)
+        return max(1, min(item.limit, round((median(neighbors) * count + prior * 3) / (count + 3))))
+
+    def observe(self, item: _Pending, length: int) -> None:
+        self.recent.append((OnlineLength.features(item.tokens), length))
+        super().observe(item, length)

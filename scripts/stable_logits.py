@@ -33,7 +33,7 @@ def examples(folder):
         yield job["ids"], row["out"]
 
 
-def replay(model, ex, variant):
+def replay(model, ex, variant, *, compact=False):
     """Use fresh KV ownership, no graph, no sampler, no prefix sharing."""
     import torch
 
@@ -57,7 +57,7 @@ def replay(model, ex, variant):
         feed = [(ex[i][1] + [42] * 64)[:64] for i in idx]
 
         def forward(chunks, verification=False):
-            shape, packet = plan(pool, group, chunks, False)
+            shape, packet = plan(pool, group, chunks, False, compact=compact)
             require(shape.rows == MAX_ROWS, "batch envelope")
             scores = model._forward(
                 torch.tensor(packet, dtype=torch.int32, device="cuda"), replace(shape, verify=verification)

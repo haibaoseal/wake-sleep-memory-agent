@@ -20,6 +20,10 @@ WAKE = (
     "profile",
     "pinned",
     "guarded",
+    "compact",
+    "order",
+    "risk",
+    "both",
 )
 
 
@@ -31,7 +35,22 @@ def main():
     ap.add_argument("--port", type=int, default=19085)
     ap.add_argument("--natural", action="store_true")
     args = ap.parse_args()
-    if args.engine in ("staged", "precise", "predict", "profile", "pinned", "guarded") and not args.natural:
+    if (
+        args.engine
+        in (
+            "staged",
+            "precise",
+            "predict",
+            "profile",
+            "pinned",
+            "guarded",
+            "compact",
+            "order",
+            "risk",
+            "both",
+        )
+        and not args.natural
+    ):
         ap.error("Use --natural for staged generation")
     for path in (args.model, args.draft):
         if not (path / "model.safetensors").is_file():

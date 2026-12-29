@@ -1,9 +1,20 @@
 #!/usr/bin/env bash
 # Run from the project root in WSL/Linux. No downloads, root privileges or external API.
 set -euo pipefail
+study=stable
+base_seed=41000
+arms=(base guarded pinned v1)
+plan=(docs/STABLE_PLAN.txt)
+if [[ ${1:-} == --factor ]]; then
+  shift
+  study=factor
+  base_seed=51000
+  arms=(base both order pinned risk compact v1)
+  plan=(docs/FACTOR_PLAN.txt reports/perf/{factor_fit,stable,stable_labels}.json)
+fi
 case "${1:---check}" in
   --check|--pilot|--run) mode=${1:---check} ;;
-  *) echo 'Usage: bash scripts/run_stable.sh [--check|--pilot|--run]' >&2; exit 2 ;;
+  *) echo 'Usage: bash scripts/run_stable.sh [--factor] [--check|--pilot|--run]' >&2; exit 2 ;;
 esac
 test -f scripts/stable_traces.py || { echo "Run from the project root" >&2; exit 2; }
 : "${W:?Wake Python}" "${V:?vLLM Python}" "${MODEL:?target checkpoint}" "${DRAFT:?assistant checkpoint}"
@@ -27,14 +38,20 @@ for dep,v in expected.items():
         raise SystemExit(f"{dep} {m.version(dep)} does not match {v}")
 PY
 done
-"$W" -B - "$SOURCE" "$MODEL" "$DRAFT" <<'PY'
+"$W" -B - "$SOURCE" "$MODEL" "$DRAFT" "$study" <<'PY'
 from pathlib import Path
 import sys
 from scripts.minute_traces import select
-from scripts.report_stable import COUNTS,MINUTES
+if sys.argv[4]=="factor":
+    from scripts.report_factor import COUNTS,MINUTES,check_fit
+    check_fit()
+    rank=3
+else:
+    from scripts.report_stable import COUNTS,MINUTES
+    rank=2
 from scripts.report_open_loop import require
-source,model,draft=map(Path,sys.argv[1:])
-require([(k,len(b)) for k,b in select(source,rank=2)]==list(zip(MINUTES,COUNTS)), "wrong input")
+source,model,draft=map(Path,sys.argv[1:4])
+require([(k,len(b)) for k,b in select(source,rank=rank)]==list(zip(MINUTES,COUNTS)), "wrong input")
 for root in (model,draft):
     require((root/"model.safetensors").is_file(), "local checkpoints required")
 require((model/"tokenizer.json").read_bytes()==(draft/"tokenizer.json").read_bytes(), "tokenizer mismatch")
@@ -61,20 +78,23 @@ if out==Path.cwd() or Path.cwd() in out.parents:
 out.mkdir(parents=True,exist_ok=False)
 PY
 mkdir "$RUN/raw" "$RUN/logs"
-trace="$RUN/stable.json"
+trace="$RUN/$study.json"
 extra=()
 if [[ $mode == --pilot ]]; then extra=(--pilot); fi
-"$W" -m scripts.stable_traces --source "$SOURCE" --model "$MODEL" --trace "$trace" "${extra[@]}"
+"$W" -m "scripts.${study}_traces" --source "$SOURCE" --model "$MODEL" --trace "$trace" "${extra[@]}"
 if [[ $mode == --run ]]; then
-  "$W" -B - "$trace" <<'PY'
+  "$W" -B - "$trace" "$study" <<'PY'
 import hashlib,sys
 from pathlib import Path
-from scripts.report_stable import BUNDLE
+if sys.argv[2]=="factor":
+    from scripts.factor_logits import TRACE as BUNDLE
+else:
+    from scripts.report_stable import BUNDLE
 if hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest()!=BUNDLE:
     raise SystemExit("Input mismatch before replay")
 PY
 fi
-sha256sum docs/STABLE_PLAN.txt scripts/*.py src/api/*.py src/wake_engine/*.py src/evidence.py "$trace" > "$RUN/frozen.sha256"
+sha256sum "${plan[@]}" scripts/*.py src/api/*.py src/wake_engine/*.py src/evidence.py "$trace" > "$RUN/frozen.sha256"
 pid=""
 stop_worker() {
   if [[ -n "$pid" ]]; then
@@ -90,8 +110,8 @@ run_block() {
   local -a selection=()
   case "$arm" in base|v1) py="$V" ;; esac
   case "$group" in
-    A) selection=(--seeds 41000 41002 41004) ;;
-    B) selection=(--seeds 41001 41003 41005 --reverse) ;;
+    A) selection=(--seeds $base_seed $((base_seed+2)) $((base_seed+4))) ;;
+    B) selection=(--seeds $((base_seed+1)) $((base_seed+3)) $((base_seed+5)) --reverse) ;;
     pilot) ;;
     *) exit 2 ;;
   esac
@@ -108,16 +128,24 @@ run_block() {
   if (( !ready )); then tail -n 24 "$RUN/logs/$tag.log"; exit 1; fi
   "$W" -S -c 'import sys,json;sys.exit(json.load(open(sys.argv[1]))["variant"]!=sys.argv[2])' "$RUN/logs/$tag-ready.json" "$arm"
   local args=(--model "$MODEL" --e5 "$E5" --nli "$NLI" --trace "$trace" --port "$port")
-  "$W" -m scripts.stable_driver "${args[@]}" --output "$RUN/raw" "${selection[@]}" | tee "$RUN/logs/$tag-client.log"
+  "$W" -m "scripts.${study}_driver" "${args[@]}" --output "$RUN/raw" "${selection[@]}" | tee "$RUN/logs/$tag-client.log"
   if [[ $group == B ]]; then
-    "$W" -m scripts.stable_driver "${args[@]}" --repeat --output "$RUN/probes" | tee "$RUN/logs/$tag-repeat.log"
+    "$W" -m "scripts.${study}_driver" "${args[@]}" --repeat --output "$RUN/probes" | tee "$RUN/logs/$tag-repeat.log"
   fi
   stop_worker
 }
-if [[ $mode == --pilot ]]; then run_block guarded pilot; run_block v1 pilot; exit 0; fi
-for arm in base guarded pinned v1; do run_block "$arm" A; done
-for arm in v1 pinned guarded base; do run_block "$arm" B; done
+if [[ $mode == --pilot ]]; then run_block "${arms[1]}" pilot; run_block v1 pilot; exit 0; fi
+for arm in "${arms[@]}"; do run_block "$arm" A; done
+for ((i=${#arms[@]}-1;i>=0;i--)); do run_block "${arms[i]}" B; done
 sha256sum --quiet -c "$RUN/frozen.sha256"
+if [[ $study == factor ]]; then
+  "$W" -m scripts.report_factor --export "$RUN" --source "$SOURCE" --folder "$RUN/evidence" --summary "$RUN/interim.json"
+  "$W" -m scripts.factor_logits --model "$MODEL" --folder "$RUN" --out "$RUN/evidence/numbers.json"
+  "$W" -m scripts.factor_sample --model "$MODEL" --folder "$RUN" --sheet "$RUN/review.json"
+  sha256sum --quiet -c "$RUN/frozen.sha256"
+  echo "Review sheet created. Complete the blind labels before running the release audit."
+  exit 0
+fi
 "$W" -m scripts.report_stable --export "$RUN" --source "$SOURCE" --report "$RUN/results.json" --summary "$RUN/summary.json"
 for mode in ordinary pinned; do
   "$W" -m scripts.stable_logits --measure "$mode" --model "$MODEL" --folder "$RUN"

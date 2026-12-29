@@ -123,3 +123,12 @@ jobs:
           python -m scripts.stable_logits
           python -m scripts.stable_sample --labels reports/perf/stable_labels.json
           python -m scripts.review_stable --check
+          python -m scripts.factor_quality
+          python -m scripts.report_factor
+          python -m scripts.factor_tail --minute 27
+          python -m scripts.factor_micro
+          python -m scripts.packed_stress
+          python -m scripts.factor_challenge
+          python -m scripts.length_replay
+          python -m scripts.review_factor --check
+          python -m scripts.batch_canary --help

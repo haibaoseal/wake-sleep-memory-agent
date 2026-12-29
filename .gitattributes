@@ -2,3 +2,8 @@
 *.sh text eol=lf
 docs/CONTRACT_PLAN.txt text eol=lf
 docs/STABLE_PLAN.txt text eol=lf
+docs/FACTOR_PLAN.txt text eol=lf
+reports/perf/factor_fit.json text eol=lf
+docs/ASSIST_PLAN.txt text eol=lf
+reports/perf/factor/*.json text eol=lf
+reports/perf/assist/*.json text eol=lf

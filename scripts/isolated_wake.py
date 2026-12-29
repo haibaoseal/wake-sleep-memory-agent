@@ -2,7 +2,7 @@
 
 from scripts.open_loop_worker import BATCH, BLOCK, POOL, PREFILL, Wake
 from src.api.inference import InferenceScheduler
-from src.api.remaining import ForecastScheduler, ProfileScheduler, QualityScheduler
+from src.api.remaining import ForecastScheduler, NeighborhoodScheduler, ProfileScheduler, QualityScheduler
 from src.config import APIConfig
 from src.wake_engine.agent import HuggingFaceLoRABackend
 from src.wake_engine.continuous import ContinuousDecoder
@@ -13,7 +13,8 @@ from src.wake_engine.packed_generation import PackedModel
 
 class IsolatedWake(Wake):
     def __init__(self, model, draft, arm, *, natural=False):
-        consistent = arm in ("pinned", "guarded")
+        compact = arm in ("compact", "order", "risk", "both")
+        consistent = compact or arm in ("pinned", "guarded")
         if consistent:
             from src.wake_engine.reliable import pin_reductions
 
@@ -44,7 +45,8 @@ class IsolatedWake(Wake):
                 staged=minute or arm == "staged",
                 precise_head=minute,
                 stable=consistent,
-                guard=arm == "guarded",
+                guard=arm in ("guarded", "risk", "both"),
+                compact=compact,
             )
         settings = APIConfig(
             continuous_batching=True,
@@ -66,6 +68,8 @@ class IsolatedWake(Wake):
             "predict": ForecastScheduler,
             "profile": ProfileScheduler,
             "guarded": QualityScheduler,
+            "both": NeighborhoodScheduler,
+            "order": NeighborhoodScheduler,
         }.get(arm, InferenceScheduler)
         self.queue = scheduler(self.backend, settings, assistant=self.assistant)
 
@@ -81,6 +85,9 @@ class IsolatedWake(Wake):
                     "discarded_suffix",
                 ):
                     values[k] = self.assistant.risks[k]
+                if self.assistant.compact:
+                    values["fast_positions"] = self.assistant.risks["fast_positions"]
+            if isinstance(self.queue, QualityScheduler):
                 for k in ("weighted_scores", "proxy_misses"):
                     values[k] = self.queue.observations[k]
             values.update(self.assistant.policy.stats())

@@ -4,16 +4,19 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-[Run locally](#local-setup-and-api-usage) · [Serving audit](docs/SERVING_AUDIT.md) · [Latest replay](docs/STABLE.md) · [Earlier measurements](#earlier-serving-experiments)
+[Run locally](#local-setup-and-api-usage) · [Serving audit](docs/SERVING_AUDIT.md) · [Latest replay](docs/FACTOR.md) · [Earlier measurements](#earlier-serving-experiments)
 
 Wake serves a memory-backed answer from an active snapshot. Sleep consolidates updates in the background, tests the candidate and checks the snapshot version before publishing it. A separate single-GPU lab measures how scheduling, draft decoding and numerical precision affect the answers returned under load.
 
 | Goal | Start here |
 |---|---|
 | Try the service | Start the [local API and console](#2-run-the-api-and-submit-asynchronous-sleep-tasks) with the mock backend. No GPU or account required. |
-| Check a release | Run `python -m scripts.report_stable` from a checkout with Python 3.11+. The standard library is sufficient. Add `--require-pass` to fail a missed serving goal. |
-| Inspect a burst | Download the [offline report](docs/Stable-Review.html) to compare request lengths, shift deadlines and inspect verified delivery. |
-| Reproduce on GPU | Read the [comparison rules](docs/STABLE.md) and run `bash scripts/run_stable.sh --check` in the two configured environments. |
+| Check a release | Run `python -m scripts.report_factor` from a checkout with Python 3.11+. The standard library is sufficient. Add `--require-pass` to fail a missed serving goal. |
+| Inspect a burst | Download the [offline report](docs/Factor-Review.html) to inspect the queue, short-task tails, component effects and score errors. |
+| Reproduce on GPU | Read the [comparison rules](docs/FACTOR.md) and run `bash scripts/run_stable.sh --factor --check` in the two configured environments. |
+| Test your local inputs | Use the [batch canary](docs/BATCH_CANARY.md) to find the first token affected by batch order. The report omits prompts, outputs and token IDs. |
+
+**[What survived a seven-arm ablation](docs/FACTOR.md)** · In 14,973 timed generations on one RTX 4080 Laptop, the compact FIFO implementation matched the previous FIFO output on all 2,139 requests. Median deadline-qualified throughput rose from 3.059 to 3.345 answers/s, with 88 more eligible answers delivered on time. All 480 sampled full-vocabulary logit vectors matched bit for bit. The joint scheduling and risk policy won both metrics against both vLLM controls in just 1/6 windows. Its automated quality screen reached only 57.65% balanced accuracy on 72 blinded answers. **No release claim.**
 
 **[Verified delivery on one GPU](docs/STABLE.md)** · With E5 and NLI checks inside the clock, Wake guarded delivered a median P95 of 1,751 ms and 3.492 qualified requests/s across six Azure arrival windows. That improved both medians over vLLM standard and one-token draft decoding. Only 2/6 windows beat both on both metrics, and automatic acceptance reached 64.17% against a 70% floor. **No stable win.** On the same GPU, controlling BF16 reductions yielded bitwise-identical full logits on 384/384 tested prefix and batch comparisons. The two Wake arms each reproduced all 24 sampled sequences across four layouts.
 

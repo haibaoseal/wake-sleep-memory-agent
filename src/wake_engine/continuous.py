@@ -510,7 +510,15 @@ class ContinuousDecoder:
                 decode = False
             rows = [self.rows[i] for i in indices]
             tick = time.perf_counter_ns() if self.controller is not None or self.assistant is not None else 0
-            packets = [plan(pool, rows, [chunks[i] for i in indices], decode)]
+            packets = [
+                plan(
+                    pool,
+                    rows,
+                    [chunks[i] for i in indices],
+                    decode,
+                    compact=self.assistant is not None and self.assistant.compact,
+                )
+            ]
             if self.assistant is not None:
                 self.assistant.stage_backlog(rows, pool, self.prefill_budget)
             for _ in range(1, depth):

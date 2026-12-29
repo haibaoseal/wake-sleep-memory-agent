@@ -26,14 +26,22 @@ class Shape:
     size: int
     splits: int
     verify: bool = False
+    stride: int = MAX_PAGES
+    primary_only: bool = False
 
     @property
     def tiles(self) -> int:
-        return 0 if self.splits else self.size // TILE + MAX_ROWS - 1
+        return 0 if self.splits else (self.size + TILE - 1) // TILE + MAX_ROWS - 1
 
 
 def plan(
-    pool: Any, group: list[Any], chunks: list[list[int]], decode: bool, *, reserved: bool = False
+    pool: Any,
+    group: list[Any],
+    chunks: list[list[int]],
+    decode: bool,
+    *,
+    reserved: bool = False,
+    compact: bool = False,
 ) -> tuple[Shape, list[int]]:
     """Flatten ragged rows. Tail padding belongs to no sequence and has slot -1."""
     n = len(group)
@@ -47,7 +55,20 @@ def plan(
     ids: list[int] = []
     positions: list[int] = []
     slots: list[int] = []
-    pages = [0] * (MAX_PAGES * rows)
+    # Short speculative packets dominate the step count. Keep the full 2048-token
+    # context as a separate graph key when a page table crosses the short bound.
+    stride = MAX_PAGES
+    if compact and not decode:
+        if count <= 8:
+            width = 8
+        elif 16 < count <= 24:
+            width = 24
+        if all(
+            max(s.table.length + len(c), len(s.table.pages) * PAGE) <= 48 * PAGE
+            for s, c in zip(group, chunks, strict=True)
+        ):
+            stride = 48
+    pages = [0] * (stride * rows)
     lengths = [0] * rows
     tails = [0] * rows
     tiles: list[int] = []
@@ -69,14 +90,14 @@ def plan(
         ids.extend(ch)
         positions.extend(range(start, table.length))
         slots.extend(table.pages[p // PAGE] * PAGE + p % PAGE for p in range(start, table.length))
-        pages[i * MAX_PAGES : i * MAX_PAGES + len(table.pages)] = table.pages
+        pages[i * stride : i * stride + len(table.pages)] = table.pages
         lengths[i] = table.length
         tails[i] = len(ids) - 1
     pad = width - count
     # A small batch leaves very few KV heads for the GPU. Use more splits
     # there and a stable graph shape even as the sequence crosses page 32.
     splits = (16 if rows <= 4 else 8) if decode else 0
-    shape = Shape(rows, width, splits)
+    shape = Shape(rows, width, splits, stride=stride)
     return shape, (
         ids
         + [0] * pad
@@ -186,12 +207,22 @@ class PackedModel:
         )
 
     def __init__(
-        self, model: Any, storage: Any, penalty: float, *, precise_head: bool = False, guard: bool = False
+        self,
+        model: Any,
+        storage: Any,
+        penalty: float,
+        *,
+        precise_head: bool = False,
+        guard: bool = False,
+        proposal_only: bool = False,
     ) -> None:
         import torch
 
         self.precise_head = precise_head
         self.guard = guard
+        self.proposal_only = proposal_only
+        if proposal_only and (guard or penalty != 1.0):
+            raise ValueError("Expected a greedy draft head")
         if guard and (not precise_head or penalty != 1.0):
             raise ValueError("Guarded sampling requires precise greedy projection")
         self.model = model
@@ -269,9 +300,9 @@ class PackedModel:
 
         n, r = shape.size, shape.rows
         ids, pos, slots, table, lens, tails, tiles = packet.split(
-            (n, n, n, r * MAX_PAGES, r, r, 4 * shape.tiles)
+            (n, n, n, r * shape.stride, r, r, 4 * shape.tiles)
         )
-        table = table.view(r, MAX_PAGES)
+        table = table.view(r, shape.stride)
         x = self.model.model.embed_tokens(ids)
         residual: Any = None
         for i, layer in enumerate(self.model.model.layers):
@@ -301,7 +332,7 @@ class PackedModel:
                     self.kv,
                     self.head,
                     PAGE,
-                    MAX_PAGES,
+                    shape.stride,
                     TILE,
                     64,
                     num_warps=2,
@@ -319,7 +350,11 @@ class PackedModel:
             residual = residual.index_select(0, tails)
         _, x = self._norm(x, residual, self.model.model.norm.weight)
         scores = project_logits(x, self.model.lm_head, self.precise_head)
-        if self.guard:
+        if self.proposal_only:
+            from src.wake_engine.proposals import draft_ids
+
+            return draft_ids(scores)
+        if self.guard and not shape.primary_only:
             from src.wake_engine.reliable import risk_top2
 
             return risk_top2(scores, x, self.model.lm_head.weight)
@@ -347,7 +382,13 @@ class PackedModel:
         return _Graph(graph, inputs, output, host)
 
     def replay_packet(
-        self, packet: tuple[Shape, list[int]], stage: int, depth: int = 0, proposals: Any = None
+        self,
+        packet: tuple[Shape, list[int]],
+        stage: int,
+        depth: int = 0,
+        proposals: Any = None,
+        *,
+        primary_only: bool = False,
     ) -> tuple[Any, int]:
         """Chain assistant/target graphs on one stream without an intermediate host read."""
         import torch
@@ -356,7 +397,7 @@ class PackedModel:
         if self.penalty != 1 or shape.splits or not 0 <= stage <= 3:
             raise ValueError("Neural replay requires packed greedy inputs")
         if depth:
-            shape = replace(shape, verify=True)
+            shape = replace(shape, verify=True, primary_only=primary_only)
         entry = self.graphs.get(shape)
         cpu = torch.tensor(data, dtype=torch.int32, device="cpu")
         cold = int(entry is None)

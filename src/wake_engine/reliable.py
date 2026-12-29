@@ -39,11 +39,21 @@ class OutputGuard:
     def __init__(self) -> None:
         self.spans: dict[tuple[int, ...], tuple[int, int]] = {}
         self.edits = 0
+        self.armed = False
 
     def decide(
         self, history: list[int], pick: list[float], stops: set[int], counts: Counter[str]
     ) -> tuple[list[float], bool]:
-        token, lp, alt, lp2, flag = pick
+        alt: float
+        flag: float
+        if len(pick) == 2:
+            # A third disjoint 8-gram cannot finish within a <=4-token
+            # verification packet unless two copies were already present.
+            token, lp = pick
+            alt, lp2, flag = -1, 0.0, 0
+            counts["fast_positions"] += 1
+        else:
+            token, lp, alt, lp2, flag = pick
         counts["checked_positions"] += 1
         counts["close_positions"] += int(flag > 0)
         counts["reranked"] += int(flag == 2)
@@ -54,6 +64,8 @@ class OutputGuard:
         n, end = self.spans.get(key, (0, 0))
         changed = False
         if n >= 2 and len(history) >= end and self.edits < 4 and int(alt) not in stops:
+            if alt < 0:
+                raise RuntimeError("Missing risk candidate")
             token, lp = alt, lp2
             key = prefix + (int(token),)
             n, end = self.spans.get(key, (0, 0))
@@ -62,6 +74,7 @@ class OutputGuard:
             changed = True
         if len(history) >= end:
             self.spans[key] = (n + 1, len(history) + 8)
+            self.armed = self.armed or n >= 1
         return [token, lp], changed
 
 

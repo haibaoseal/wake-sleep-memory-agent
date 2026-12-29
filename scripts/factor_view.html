@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';base-uri 'none'">
+<title>Wake-Sleep · 确定性与服务性能</title>
+<style>
+:root{--paper:#f9faf8;--ink:#192921;--text:#53605a;--rule:#d6ddd8;--teal:#00604e;--red:#983411;--navy:#264870;--accent:#ecf3f0}
+*{box-sizing:border-box}body{max-width:1190px;margin:auto;padding:24px 38px 50px;color:var(--ink);background:var(--paper);font:15px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}header,.line,nav,.legend{display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between}header{border-bottom:1px solid var(--ink);padding-bottom:12px}header b{font:700 15px ui-monospace,Consolas,monospace;letter-spacing:.09em}header b:before{display:inline-block;content:"";width:21px;height:14px;background:repeating-linear-gradient(115deg,var(--teal) 0px 3px,transparent 3px 5px);margin-right:9px;vertical-align:-1px}small,header span,.hint{font-size:13px;color:var(--text)}h1,h2,h3,p{margin:0}h1{font-size:clamp(26px,4vw,38px);margin:19px 0 6px;letter-spacing:-.025em}h2{font-size:20px;line-height:1.4}h3{font-size:16px}p{color:var(--text)}section{padding:20px 0;border-top:1px solid var(--rule)}#status{font-size:16px;border-left:3px solid var(--teal);padding-left:12px;margin:15px 0 21px}
+button,select{border:1px solid #c7d1cc;border-radius:4px;padding:7px 13px;background:white;color:var(--ink);font:600 14px/1.35 "Segoe UI","Microsoft YaHei",sans-serif;cursor:pointer}
+button:focus-visible,select:focus-visible,.scroll:focus-visible{outline:3px solid #4592af;outline-offset:3px}
+button:hover,select:hover{border-color:var(--teal)}button[aria-pressed=true]{background:#142e27;border-color:#142e27;color:white}nav{gap:4px;justify-content:flex-start}.line{margin-bottom:13px}.scroll{overflow:auto;max-width:100%;margin:0 0 10px}table{border-collapse:collapse;width:100%;text-align:right;white-space:nowrap}
+th,td{padding:9px;border-bottom:1px solid var(--rule);font-size:14px}th:first-child,td:first-child{text-align:left}thead th{font-weight:500;color:var(--text);background:#edf0ee;font-size:13px}tbody tr:hover{background:#eff4ef}tr.focus{background:var(--accent);color:var(--teal);font-weight:650}
+#arms .metric{min-width:150px;position:relative;text-align:right}.meter{position:absolute;top:8px;bottom:8px;left:2px;background:#e0e6e3;width:65%}.meter i{height:100%;display:block;background:#72877c}tr.focus .meter i{background:var(--teal)}.digits{position:relative;padding:0 1px 0 9px;color:var(--ink);background:var(--paper)}
+tr.focus .digits{background:var(--accent);color:var(--teal)}
+.col2{display:grid;grid-template-columns:1fr 1fr;gap:26px}.pane{min-width:0}.pane h3{margin:0 0 10px}.checks{display:grid;grid-template-columns:repeat(3,1fr);gap:0 28px}.checks div{display:flex;justify-content:space-between;gap:9px;align-items:center;padding:10px 0;border-bottom:1px solid var(--rule);font-size:14px}.pass{color:var(--teal)}.fail{color:var(--red)}.checks b{white-space:nowrap}
+.chart{margin:7px 0 6px}.chart svg{display:block;width:100%;height:auto;max-height:300px}
+.legend{justify-content:flex-start;font-size:13px;gap:15px}.legend span:before{content:"";display:inline-block;width:16px;height:3px;background:var(--c);margin-right:5px;vertical-align:middle}
+#tail .line{align-items:baseline}.titlebar{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}.chart text{fill:var(--text);font:13px Consolas,monospace}.grid{stroke:#d2dbd5;stroke-width:1}
+footer{border-top:1px solid var(--ink);padding-top:12px;font-size:13px;color:var(--text)}
+@media(max-width:900px){body{padding:17px 20px}.col2{grid-template-columns:1fr}.checks{grid-template-columns:repeat(2,1fr)}#arms .metric{min-width:128px}}
+@media(max-width:580px){body{padding:14px}.checks{grid-template-columns:1fr}button,select{font-size:13px;padding:6px 8px}th,td{font-size:13px;padding:8px 6px}#arms .metric{min-width:0}.meter{display:none}.digits{padding:0}.chart text{font-size:21px}h2{font-size:18px}.scroll th:first-child{position:sticky;left:0;background:var(--paper);z-index:1}.scroll thead th:first-child{background:#edf0ee}.scroll tr.focus th:first-child{background:var(--accent)}}
+@media print{section{break-inside:avoid}nav,select{display:none}.col2{grid-template-columns:1fr}body{padding:0}.meter{display:none}}
+</style>
+</head>
+<body>
+<header><b>WAKE-SLEEP</b><span>RTX 4080 Laptop · Qwen2.5-1.5B-Instruct · vLLM 0.23.0</span></header>
+<main>
+<h1>确定性与服务性能</h1>
+<p>七组同卡对照，14,973 次生成。沿用 Azure 会话日志的到达时刻，内容为自编的 24 个双语题材。实际服务时间含同卡语义核验。</p>
+<div id="status"></div>
+<section>
+<div class="line">
+<nav id="choose" aria-label="时间窗口"></nav>
+<select id="judge" aria-label="语义判据"><option value="current">校准后判据</option><option value="old">旧判据复算</option></select>
+</div>
+<div class="line"><h2>交付延迟与有效吞吐</h2><span class="hint" id="scope"></span></div>
+<div id="arms" class="scroll" tabindex="0"></div>
+<p class="hint" id="count"></p>
+<p class="hint">短、中、长请求时限为 1、4、8 秒。仅按时通过质量检查的回答计入有效吞吐，时长含排空。切换判据只重新计分，不改变延迟和正式验收结果。</p>
+</section>
+<section>
+<div class="line"><h2>哪项改动产生了影响</h2><small id="effectScope"></small></div>
+<div class="col2">
+<div class="pane"><div id="effects" class="scroll" tabindex="0"></div>
+<p class="hint">数值为开启减关闭。延迟为负更快，吞吐和通过率为正更高。内核项对比两种 FIFO，其余项使用新内核的四组配对。</p></div>
+<div class="pane"><h3>如何读这组消融</h3>
+<p id="explanation"></p>
+<p class="hint" style="margin-top:10px">主效应平均另一个开关开启和关闭时的差值。交互项是两个差值的差。汇总先配对每个窗口，再取六窗中位数。单机六个窗口无法排除时钟、散热和背景负载的影响。</p></div>
+</div></section>
+<section id="tail">
+<div class="line"><div class="titlebar"><h2>积压从哪一秒开始</h2><small id="when"></small></div>
+<select id="focus" aria-label="与两种基线比较的 Wake 配置"></select></div>
+<div id="keys" class="legend"></div>
+<div class="chart" id="series"></div>
+<div id="parts" class="scroll" tabindex="0"></div>
+<p class="hint">折线显示每秒末已发出且尚未收到 HTTP 响应的请求数。虚线为八个执行槽位。表内各项对同一批慢请求取平均，慢请求指交付耗时达到该组 P95 的请求。服务端耗时包含排队和执行，无法进一步拆分。</p>
+</section>
+<section><div class="line"><h2>独立质量检查与复现</h2><small>固定全样本，原始阈值不随上方选择改变</small></div>
+<div class="col2"><div class="pane"><div id="review" class="scroll" tabindex="0"></div><p id="reviewNote" class="hint"></p></div>
+<div class="pane"><h3>逐位比较和请求隔离</h3><p id="identity"></p><p class="hint" style="margin-top:8px">表格的跨批一致按串行、并发上限 5、并发上限 8 与计时回放四种布局的完整词元序列计算。完整词表只在 Wake 内部比较。</p></div></div></section>
+<section><div class="line"><h2>评分器能看出因果颠倒吗</h2><small>24 对自编对照句，独立于计时性能与门槛</small></div>
+<div class="col2">
+<div class="pane"><div id="challenge" class="scroll" tabindex="0"></div><p class="hint">每组两句话具有相同的主题和开头，一条符合现场记录，另一条解释错误。双判正确要求同时接受正确解释、拒绝错误解释。此处只比较语义判据。</p></div>
+<div class="pane"><h3>自动通过的回答里有多少值得信任</h3><p id="precision"></p><p class="hint" style="margin-top:8px">复核抽样覆盖每个题材与篇幅档位，每格一条。抽样配比不同于实际流量，不能外推成线上准确率。</p></div>
+</div></section>
+<section><h2>联合组的预设验收条件</h2><div id="gates" class="checks"></div></section>
+</main>
+<footer>独立实验，结果限于本次硬件与采样。数据来自同一目录所述的 FACTOR.md 协议与公开复核记录。本页无需联网。</footer>
+<script type="application/json" id="data">@@PAYLOAD@@</script>
+<script>
+"use strict";
+const el=id=>document.getElementById(id);
+const d=JSON.parse(el("data").textContent),views=d.views;
+const names=["vLLM 默认","vLLM 一步投机","旧内核 FIFO","新内核 FIFO","仅调度","仅风险解码","联合组"];
+const num=(v,p=1)=>v.toFixed(p),sign=(v,p=1)=>(v>0?"+":"")+num(v,p);
+const pct=v=>v===null?"无数据":num(v*100)+"%";
+const cell=(v,max,p)=>'<div class="metric"><div class="meter"><i style="width:'+100*v/Math.max(.001,max)+'%"></i></div><span class="digits">'+num(v,p)+'</span></div>';
+let selected=0;
+function table(id,heads,rows){
+ el(id).innerHTML="<table><thead><tr>"+heads.map(x=>"<th scope='col'>"+x+"</th>").join("")+"</tr></thead><tbody>"+rows.map(row=>"<tr"+(row[0]===names[6]?" class='focus'":"")+"><th scope='row'>"+row[0]+"</th>"+row.slice(1).map(v=>"<td>"+v+"</td>").join("")+"</tr>").join("")+"</tbody></table>";
+}
+function timeline(){
+ const k=+el("focus").value, idx=[0,1,k],colors=["#365695","#9c591a","#00604e"];
+ let t=selected||views.reduce((max,w,i)=>i&&(!max||w.current[k].p95>views[max].current[k].p95)?i:max,0);
+ let win=views[t],rows=idx.map(j=>win.timeline[j]);
+ el("when").textContent=win.name+(selected?" · 当前窗口":" · 所选 Wake 配置 P95 最高的窗口");
+ el("keys").innerHTML=idx.map((j,i)=>'<span style="--c:'+colors[i]+'">'+names[j]+'　每秒采样峰值 '+Math.max(...rows[i])+'</span>').join("");
+ let max=Math.max(16,8*Math.ceil(Math.max(...rows.flat())/8));
+ const x=i=>48+i*15,y=n=>214-190*n/max;
+ let svg='<svg viewBox="0 0 982 248" role="img" aria-label="每秒未完成请求数">';
+ for(let n=0;n<=max;n+=max/4)svg+='<path class="grid" d="M48 '+y(n)+'H948"/><text x="35" y="'+(y(n)+5)+'" text-anchor="end">'+n+'</text>';
+ for(let s=0;s<=60;s+=10)svg+='<text text-anchor="middle" x="'+x(s)+'" y="238">'+s+'s</text>';
+ svg+='<path stroke="#6c786e" stroke-dasharray="4,4" d="M48 '+y(8)+'H948"/>';
+ rows.forEach((arr,n)=>{svg+='<polyline points="'+arr.map((v,i)=>[x(i+1),y(v)].join(",")).join(" ")+'" fill="none" stroke="'+colors[n]+'" stroke-width="2.5" stroke-linejoin="round"/>'});
+ el("series").innerHTML=svg+"</svg>";
+ table("parts",["P95 及以上 · ms","发送延迟","HTTP 开销","服务端","验证","合计"],idx.map(i=>[names[i],...["send_lag","http_overhead","worker","audit","total"].map(k=>num(win.slow[i][k]))]));
+}
+function render(){
+ const v=views[selected],a=v[el("judge").value],max=k=>Math.max(...a.map(x=>x[k]));
+ document.querySelectorAll("#choose button").forEach((b,i)=>b.setAttribute("aria-pressed",selected===i));
+ el("scope").textContent="每组 "+v.n+" 条 · "+el("judge").selectedOptions[0].textContent;
+ table("arms",["引擎","交付 P95 ↓ ms","有效请求/s ↑","通过率","短请求 P95","验证 P95","按时合格","跨批一致"],a.map((m,i)=>[names[i],cell(m.p95,max("p95"),1),cell(m.goodput,max("goodput"),3),pct(m.valid/m.n),num(m.short),num(m.extra),m.delivered,d.exact[i]+"/24"]));
+ el("count").textContent=(selected?"显示当前窗口。":"延迟与吞吐按窗口取中位数，计数与通过率汇总全部请求。")+"跨批一致固定显示独立复测。";
+ const e=v.effects,l=["kernel","order","risk","interaction"];
+ el("effectScope").textContent=v.name+" · 校准后判据";
+ table("effects",["配对变化","P95 ms","有效请求/s","通过率百分点"],["新内核","调度","风险解码","交互项"].map((x,i)=>[x,sign(e.p95[l[i]]),sign(e.goodput[l[i]],3),sign(e.passing[l[i]]*100,2)]));
+ const c=d.paired["both/compact"];
+ el("explanation").textContent="全样本中，联合组相对新内核 FIFO 改变 "+(2139-c.same)+" 条输出。质量通过新增 "+c.pass_gain+" 条，损失 "+c.pass_loss+" 条。加上时限后新增 "+c.good_gain+" 条，损失 "+c.good_loss+" 条。";
+ timeline();
+}
+views.forEach((v,i)=>{const b=document.createElement("button");b.textContent=v.name;b.onclick=()=>{selected=i;render()};el("choose").appendChild(b)});
+names.forEach((v,i)=>{if(i>=2)el("focus").add(new Option(v,i))});
+el("focus").value=6;el("focus").onchange=timeline;el("judge").onchange=render;
+const l=d.review, s=d.decision;
+el("status").textContent="联合组在 "+s.same_windows.filter(Boolean).length+" / 6 个窗口同时胜过两种 vLLM。"+(s.stable?"通过全部预设验收条件。":"仍有预设验收条件未通过。");
+table("review",["语义判据","判对通过","误放","误拒","判对拒绝","平衡准确率"],[l.legacy,l.calibrated].map((p,i)=>[i?"校准后":"原判据",p.tp,p.fp,p.fn,p.tn,pct(p.balanced)]));
+el("reviewNote").textContent="Codex 在隐藏组名和分数后检查 "+l.n+" 条回答。以核心因果解释是否成立为参照，不含长度与重复过滤。满足因果、补充细节和不做无依据断言三项要求的共 "+l.strict+" 条。单模型复核仍有主观性。";
+el("identity").textContent="固定输入与续写前缀，"+d.vectors+"/480 次新旧内核的完整 FP32 词表分数逐位相同。单独开启调度后，关闭与开启风险控制时分别有 "+d.paired["order/compact"].same+" 和 "+d.paired["both/risk"].same+" 条输出保持一致，每组 2,139 条。";
+table("challenge",["语义判据","双判正确","错误解释放行","平衡准确率"],["legacy","calibrated"].map((key,i)=>{const v=d.challenge.all[key];return [i?"校准后":"原判据",v.both_right+"/24",v.fp+"/24",pct(v.balanced)]}));
+const a=d.errors.all;
+el("precision").textContent="在复核的 "+a.n+" 条回答中，"+a.passing+" 条通过校准后的全部自动检查。通过者里，"+a.causal+" 条解释了核心因果，"+a.strict+" 条满足三项要求，"+a.unsupported+" 条含无依据断言或矛盾。";
+const g={vectors:"整词表逐位一致 480 次",exact:"完整输出跨批一致 24 条",isolation:"换内核或调度保持输出",review:"复核平衡准确率 ≥65% 且不降",absolute:"通过率 ≥70%，各档 ≥50%",relative:"质量降幅守住预设上限",short:"短 P95 增幅 ≤5%",joint:"同窗双胜至少 5 次",medians:"两指标中位数均改善 >5%"};
+el("gates").innerHTML=Object.entries(g).map(([k,t])=>"<div>"+t+(s.gates[k]?"<b class='pass'>通过":"<b class='fail'>未过")+"</b></div>").join("");
+render();
+</script>
+</body>
+</html>
