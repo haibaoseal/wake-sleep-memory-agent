@@ -159,7 +159,9 @@ def pooled(windows, arm, view):
     items = [w[arm][view] for w in windows]
     r = {k: median(item[k] for item in items) for k in ("p95", "p99", "goodput", "tok_s")}
     r.update({k: sum(item[k] for item in items) for k in ("n", "ok", "good", "empty")})
-    r["total_seconds"] = sum(item["seconds"] for item in items)
+    # Arrival offsets have 100 ns resolution. Integer ticks keep the serialized
+    # dashboard reproducible across Python's different float summation algorithms.
+    r["total_seconds"] = sum(round(item["seconds"] * 10_000_000) for item in items) / 10_000_000
     r["pooled_goodput"] = r["good"] / r["total_seconds"]
     r["reasons"] = dict(sum((Counter(item["reasons"]) for item in items), Counter()))
     return r

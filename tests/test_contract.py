@@ -178,6 +178,10 @@ def test_fast_table_cannot_rescue_generation_failure():
 def test_published_contract_evidence_and_review_sheet():
     data = json.loads(DEFAULT.read_bytes())
     result = verify(data)
+    # Keep both the clock and the pooled rate independent of Python float sum.
+    gen = result["arms"]["precise"]["generation"]
+    assert gen["total_seconds"] == 367.122689
+    assert gen["pooled_goodput"] == gen["good"] / 367.122689
     assert sum(w["base"]["all"]["n"] for w in result["windows"]) == 7984 // 4
     jobs = sample(data["windows"])
     assert Counter(t[4] for t in jobs) == {k: 12 for k in ARMS}
