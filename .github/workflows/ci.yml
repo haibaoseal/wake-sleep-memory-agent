@@ -118,3 +118,8 @@ jobs:
           python -m scripts.contract_sample --labels reports/perf/contract_labels.json
           python -m scripts.contract_drift
           python -m scripts.review_contract --check
+          bash -n scripts/run_stable.sh
+          python -m scripts.report_stable
+          python -m scripts.stable_logits
+          python -m scripts.stable_sample --labels reports/perf/stable_labels.json
+          python -m scripts.review_stable --check

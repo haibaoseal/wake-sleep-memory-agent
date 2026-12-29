@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'">
+<title>Wake-Sleep · 单卡生成与交付</title>
+<style>
+:root{color-scheme:light;--ink:#142820;--muted:#52635b;--line:#d5ddd8;--green:#006653;--wash:#ebf4ee;--paper:#fbfcfa;--rust:#a14121;--track:#e5eae6}
+*{box-sizing:border-box}
+body{font:15px/1.55 "Segoe UI","Microsoft YaHei",sans-serif;background:var(--paper);color:var(--ink);max-width:1140px;margin:auto;padding:25px 36px 46px;font-variant-numeric:tabular-nums}
+header,nav,.bar,.actions,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid var(--ink);padding-bottom:13px;justify-content:space-between}
+header b{font:700 15px ui-monospace,Consolas,monospace;letter-spacing:.06em}
+header b:before{display:inline-block;content:"";width:18px;height:13px;background:repeating-linear-gradient(115deg,#006653 0px 3px,transparent 3px 5px);margin-right:8px;vertical-align:-1px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(28px,4vw,44px);letter-spacing:-.03em;line-height:1.2;margin:28px 0 10px}
+h2{font-size:20px;letter-spacing:-.02em}
+p,small,header span,.note{color:var(--muted)}
+small,.note{font-size:13px}
+section{border-top:1px solid var(--line);padding:21px 0}
+#lede{border:0;padding:0 0 22px}
+.bar{justify-content:space-between;margin-bottom:13px}
+button,select{font:inherit;font-size:14px;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:4px;cursor:pointer;padding:7px 13px;font-weight:600}
+button:hover,select:hover{border-color:var(--green)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #328cbd;outline-offset:3px}
+button[aria-pressed=true]{background:var(--ink);color:white;border-color:var(--ink)}
+#controls{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:12px 0 18px}
+nav{gap:4px}
+#tier{margin-left:auto}
+#timing{display:grid;grid-template-columns:1fr 1fr;gap:42px;margin-top:14px}
+.pane{min-width:0}
+.scale{display:flex;align-items:center;gap:8px}
+.scale b{font-size:15px}
+.scale small{margin-left:auto}
+.row{display:grid;grid-template-columns:106px 1fr 70px;gap:10px;margin:15px 0}
+.row>strong{font:600 16px ui-monospace,Consolas,monospace;text-align:right}
+.row>span{font-size:14px}
+.row[data-arm=guarded]{color:var(--green);font-weight:700}
+.track{background:var(--track);height:16px;position:relative}
+.fill{height:100%;background:#87978d;transition:width .12s ease}
+[data-arm=guarded] .fill{background:var(--green)}
+[data-arm=pinned] .fill{background:#395a50}
+.tick{position:absolute;inset-block:-3px;border-left:2px solid #111}
+.row>strong small{display:block;font-size:11px}
+.key{display:inline-block;height:11px;border-left:2px solid #111;margin:0 6px 0 4px}
+fieldset{border:0;padding:0;margin:0}
+input[type=range]{accent-color:var(--green);width:clamp(110px,19vw,260px);cursor:pointer}
+#deadlines{background:#eff3ef;padding:14px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0 12px}
+#target{font-family:ui-monospace,Consolas,monospace;color:var(--green);font-weight:600}
+#reset{margin-left:auto}
+table{border-collapse:collapse;width:100%;text-align:right}
+th,td{padding:10px 9px;border-bottom:1px solid var(--line);font-size:14px;white-space:nowrap}
+thead th{color:var(--muted);font-size:13px;font-weight:500;background:#f0f3ef}
+td:first-child,th:first-child{text-align:left}
+tr.em{background:var(--wash);color:var(--green);font-weight:600}
+.scroll{overflow:auto;max-width:100%}
+.scroll+p{margin-top:10px}
+.gates{display:grid;grid-template-columns:repeat(3,1fr);gap:0 28px;margin:12px 0}
+.gates div{display:flex;align-items:center;gap:8px;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line);font-size:14px}
+.ok{color:var(--green)}.no{color:var(--rust)}
+.tab{margin-top:14px}
+#constant{border-left:3px solid var(--green);padding-left:12px;margin-top:18px;font-weight:600}
+#clock{color:var(--muted);font-size:14px}
+footer{border-top:1px solid var(--ink);padding:15px 0 0;font-size:13px;color:var(--muted)}
+@media(max-width:850px){body{padding:18px 22px}#timing{grid-template-columns:1fr;gap:15px}.gates{grid-template-columns:repeat(2,1fr)}#tier{margin-left:0}}
+@media(max-width:520px){body{padding:15px}.gates{grid-template-columns:1fr}#controls{gap:8px}nav button{padding:6px 8px;font-size:13px}.row{grid-template-columns:99px 1fr 63px;gap:6px}.row>span{font-size:13px}#reset{margin-left:0}.scale{flex-wrap:wrap}header span{font-size:13px}.scroll{font-size:13px}th,td{padding:8px 6px}}
+@media(prefers-reduced-motion:reduce){.fill{transition:none}}
+@media print{#controls,#deadlines{display:none}body{padding:0}section,.pane{break-inside:avoid}}
+</style>
+</head>
+<body>
+<header><b>WAKE-SLEEP</b><span>RTX 4080 Laptop · Qwen2.5-1.5B-Instruct · vLLM 0.23.0</span></header>
+<main>
+<div id="lede">
+<h1>单卡生成与交付</h1>
+<p>保留 Azure 会话日志的真实到达时间，使用自编的 24 个中英文题材。四组共 7,948 次请求，逐条在同卡验证。</p>
+<div id="constant"></div>
+</div>
+<section>
+<div class="bar"><h2>各组表现</h2><span id="clock"></span></div>
+<div id="controls">
+<nav aria-label="回放窗口" id="windows"></nav>
+<select aria-label="目标长度" id="tier"><option>所有长度</option><option>短请求</option><option>中请求</option><option>长请求</option></select>
+</div>
+<div id="timing">
+<div class="pane">
+<div class="scale"><b>交付 P95</b><small>毫秒 · 越低越好</small></div><div id="speed"></div>
+<div class="note"><span class="key"></span>黑线为收到 HTTP 响应时的 P95，条形包含后续验证</div>
+</div>
+<div class="pane">
+<div class="scale"><b>按时且质量合格的吞吐</b><small>请求 / 秒 · 越高越好</small></div><div id="throughput"></div>
+<div class="note">分母取 60 秒与该窗口最后一条完成验证所需时长的较大值</div>
+</div>
+</div>
+<div id="deadlines">
+<label for="budget">交付时限</label>
+<input type="range" min="50" max="200" step="5" value="100" id="budget">
+<output id="target" for="budget"></output>
+<button id="reset">恢复预设</button>
+</div>
+<div id="summary" class="scroll" tabindex="0"></div>
+<p class="note" id="explain"></p>
+</section>
+<section>
+<div class="bar"><h2>预设验收条件</h2><small>始终使用完整样本与原始时限</small></div>
+<div class="gates" id="gates"></div>
+<p class="note" id="manual"></p>
+</section>
+<section>
+<div class="bar"><h2>换批次后，输出还能复现吗</h2><small>同一引擎，同一请求，24 个独立对照样本</small></div>
+<div class="scroll" id="identity" tabindex="0"></div>
+<p class="note">按完整词元序列比较。并发数是客户端同时发出的请求数上限，服务端可以动态组批。</p>
+<div class="scroll tab" id="numbers" tabindex="0"></div>
+<p class="note">另取 Wake 的 24 个输入，每个固定 4 个前缀，在 4 种组批或切块方式下复算整张词表。精确匹配要求全部 FP32 位相同。不同硬件与未测试形状没有保证。</p>
+</section>
+</main>
+<footer>实验口径见同目录 STABLE.md。滑动时限只对已测交付时间重新计数。离线页面不进行网络请求。</footer>
+<script type="application/json" id="data">@@PAYLOAD@@</script>
+<script>
+"use strict";
+const el=id=>document.getElementById(id);
+const data=JSON.parse(el("data").textContent), {arms,labelsByArm,windows,probes,decision,deadlines}=data;
+const fmt=(n,p=1)=>Number(n).toFixed(p);
+const med=x=>{const a=x.slice().sort((a,b)=>a-b),m=Math.floor(a.length/2);return (a[m]+a[Math.ceil(a.length/2)-1])/2};
+const sum=x=>x.reduce((a,b)=>a+b,0);
+const p95=x=>x.slice().sort((a,b)=>a-b)[Math.ceil(.95*x.length)-1];
+let selected=-1;
+function table(id,cols,rows){
+ el(id).innerHTML="<table><thead><tr>"+cols.map(c=>"<th scope='col'>"+c+"</th>").join("")+"</tr></thead><tbody>"+rows.map(r=>"<tr"+(r[0]===labelsByArm[3]?" class='em'":"")+"><th scope='row'>"+r[0]+"</th>"+r.slice(1).map(c=>"<td>"+c+"</td>").join("")+"</tr>").join("")+"</tbody></table>";
+}
+function metrics(w,a,tier,scale){
+ const m=w.measurements[a],s=m.trials.filter(r=>!tier||r[2]+1===tier);
+ const q=s.filter(r=>r[3]),ok=(r,col)=>r[col]<=deadlines[r[2]]*scale/100;
+ const good=q.filter(r=>ok(r,0)).length;
+ return {count:s.length,wire:p95(s.map(x=>x[1])),release:p95(s.map(x=>x[0])),cost:p95(s.map(x=>x[0]-x[1])),rate:good/m.duration,pass:q.length,good,lost:q.filter(r=>ok(r,1)).length-good};
+}
+function render(){
+ const visible=selected<0?windows:[windows[selected]],tier=el("tier").selectedIndex,scale=+el("budget").value;
+ const vals=arms.map(a=>visible.map(w=>metrics(w,a,tier,scale)));
+ const count=x=>sum(vals[0].map(v=>v[x]));
+ el("clock").textContent=(selected<0?"6 个窗口 · 每组 ":"第 "+windows[selected].minute+" 分钟 · 峰值 "+windows[selected].peak+" 条 / 400 ms · 每组 ")+count("count")+" 条";
+ el("target").textContent=scale+"%　"+deadlines.map(x=>fmt(x*scale/100000,2)).join(" / ")+" 秒";
+ document.querySelectorAll("#windows button").forEach((b,i)=>b.setAttribute("aria-pressed",i-1===selected));
+ function bars(id,field,places){
+  const v=vals.map(xs=>med(xs.map(x=>x[field]))),max=Math.max(.0001,...v);
+  el(id).innerHTML=v.map((x,i)=>{
+    const tick=field==="release"?'<i class="tick" title="HTTP '+fmt(med(vals[i].map(o=>o.wire)))+' ms" style="left:'+100*med(vals[i].map(o=>o.wire))/max+'%"></i>':"";
+    return '<div class="row" data-arm="'+arms[i]+'"><span>'+labelsByArm[i]+'</span><div class="track"><div class="fill" style="width:'+100*x/max+'%"></div>'+tick+'</div><strong>'+fmt(x,places)+'</strong></div>';
+  }).join("");
+ }
+ bars("speed","release",1);bars("throughput","rate",3);
+ table("summary",["引擎","HTTP P95","验证耗时 P95","质量通过","合格但超时","其中验证后超时","按时合格"],vals.map((xs,i)=>{
+  const total=k=>sum(xs.map(x=>x[k]));
+  return [labelsByArm[i],fmt(med(xs.map(x=>x.wire))),fmt(med(xs.map(x=>x.cost))),fmt(100*total("pass")/total("count"))+"%",total("pass")-total("good"),total("lost"),total("good")];
+ }));
+ el("explain").textContent=(selected===-1?"延迟和吞吐取各窗中位数，计数与通过率汇总全部请求。":"仅显示所选窗口。")+"验证耗时含排队，独立计算分位数。验证后超时统计收到响应时未超时、验证结束时已超时的合格请求。";
+}
+function setup(){
+ ["六窗",...windows.map(w=>String(w.minute).padStart(2,"0")+"′")].forEach((name,i)=>{
+   const b=document.createElement("button");b.textContent=name;b.type="button";b.onclick=()=>{selected=i-1;render()};el("windows").appendChild(b);
+ });
+ el("tier").onchange=render;
+ el("budget").oninput=render;
+ el("reset").onclick=()=>{selected=-1;el("tier").selectedIndex=0;el("budget").value=100;render()};
+ const wins=decision.same_windows.filter(Boolean).length;
+ el("constant").textContent="Wake guarded 在 "+wins+" / 6 个窗口同时胜过两种 vLLM。"+(decision.stable?"通过":"未通过")+"稳定领先的预设条件。";
+ const gates={quality_floor:"质量总计 ≥70% 且各档 ≥50%",quality_vs_refs:"相对两基线的质量降幅受限",exact:"24 条完整输出跨布局一致",short:"短请求 P95 增幅 ≤5%",joint:"同窗双指标胜出 ≥5 次",medians:"两项中位数各改善 >5%"};
+ el("gates").innerHTML=Object.entries(gates).map(([k,label])=>"<div>"+label+(decision.gates[k]?"<b class='ok'>通过":"<b class='no'>未过")+"</b></div>").join("");
+ const l=data.labels;
+ el("manual").textContent="独立模型按主题、关键陈述和相反陈述评分。另由 Codex 隐藏组名与评分抽查 "+l.n+" 条，自动通过 "+l.judge_positive+" 条，满足因果解释、补充要求且无无据断言的有 "+l.both_and_grounded+" 条。两套判据有差异，抽查不改变正式得分。";
+ table("identity",["引擎","串行与并发 8","串行与并发 5","串行与计时结果","四组完全相同"],arms.map((a,i)=>[labelsByArm[i],...[probes[a].serial8,probes[a].serial5,probes[a].timed,probes[a].all].map(x=>x+" / 24")]));
+ table("numbers",["Wake 数值诊断","整张词表逐位相同","首选相同","不同分数个数","最大绝对误差"],["ordinary","pinned"].map(k=>{
+  const xs=Object.values(data.logits[k]),s=name=>sum(xs.map(x=>x[name]));
+  return [k==="ordinary"?"常规归约":"限制归约",s("exact")+" / 384",s("argmax")+" / 384",s("different").toLocaleString("en-US"),Math.max(...xs.map(x=>x.max_abs)).toExponential(2)]
+ }));
+ render();
+}
+setup();
+</script>
+</body>
+</html>

@@ -114,6 +114,52 @@ def project_logits(hidden: Any, head: Any, precise: bool) -> Any:
     return torch.mm(hidden, head.weight.T, out_dtype=torch.float32)
 
 
+def _projection_groups(layer: Any) -> tuple[tuple[Any, ...], ...]:
+    attn = layer.self_attn
+    parts = (attn.q_proj, attn.k_proj, attn.v_proj)
+    return (
+        tuple(p.weight for p in parts),
+        tuple(p.bias for p in parts),
+        (layer.mlp.gate_proj.weight, layer.mlp.up_proj.weight),
+    )
+
+
+def pack_frozen_worker(model: Any) -> int:
+    """Opt in only on a private inference model before any KV allocation/graph capture.
+
+    Rebind each frozen parameter to its own disjoint view of a concatenated tensor.
+    The packed path and HF fallback then read the same bytes. Never apply to a
+    training model, optimizer-owned parameters, adapters or a shared service.
+    """
+    import torch
+
+    if not PackedModel.supports(model) or hasattr(model, "_wake_frozen_blocks"):
+        raise ValueError("Expected a fresh isolated BF16 Qwen2")
+    groups = [_projection_groups(layer) for layer in model.model.layers]
+    params = [p for parts in groups for group in parts for p in group]
+    if len(set(map(id, params))) != len(params) or any(p.grad is not None for p in params):
+        raise ValueError("Expected distinct inference projections without gradients")
+    layers = []
+    saved = 0
+    model.requires_grad_(False)
+    with torch.no_grad():
+        for parts in groups:
+            packed = []
+            for group in parts:
+                block = torch.cat(group)
+                saved += block.numel() * block.element_size()
+                views = block.split([p.shape[0] for p in group])
+                for p, view in zip(group, views, strict=True):
+                    if not torch.equal(p, view):
+                        raise ValueError("Projection copy mismatch")
+                    p.set_(view)
+                packed.append(block)
+            layers.append(tuple(packed))
+    model._wake_frozen_blocks = tuple(layers)
+    torch.cuda.empty_cache()
+    return saved
+
+
 class PackedModel:
     """No parameter replacement, training, adapter sharing or model mutation."""
 
@@ -139,10 +185,15 @@ class PackedModel:
             and all(p.device == model.device and p.dtype == model.dtype for p in model.parameters())
         )
 
-    def __init__(self, model: Any, storage: Any, penalty: float, *, precise_head: bool = False) -> None:
+    def __init__(
+        self, model: Any, storage: Any, penalty: float, *, precise_head: bool = False, guard: bool = False
+    ) -> None:
         import torch
 
         self.precise_head = precise_head
+        self.guard = guard
+        if guard and (not precise_head or penalty != 1.0):
+            raise ValueError("Guarded sampling requires precise greedy projection")
         self.model = model
         self.storage = storage
         self.penalty = penalty
@@ -157,25 +208,37 @@ class PackedModel:
         self.eps = cfg.rms_norm_eps
         self.mid = cfg.intermediate_size
         self.hidden = cfg.hidden_size
-        # Extra immutable copies avoid modifying the live HF parameters.
+        shared = getattr(model, "_wake_frozen_blocks", None)
+        # The default path allocates private immutable copies.
         self.packed_bytes = (
             cfg.num_hidden_layers
             * 2
             * ((self.hidden + 1) * (self.q + 2 * self.kv) * self.head + 2 * self.mid * self.hidden)
         )
+        if shared is not None:
+            if any(p.requires_grad for p in model.parameters()) or model.training:
+                raise ValueError("Packed views require a frozen worker")
+            self.packed_bytes = 0
         if torch.cuda.mem_get_info(self.device)[0] < self.packed_bytes + 2048 * 1024**2:
             raise MemoryError("Insufficient headroom for projection packing")
-        for layer in model.model.layers:
-            attn = layer.self_attn
-            parts = (attn.q_proj, attn.k_proj, attn.v_proj)
-            weight = torch.cat([p.weight for p in parts])
-            bias = torch.cat([p.bias for p in parts])
-            both = torch.cat((layer.mlp.gate_proj.weight, layer.mlp.up_proj.weight))
-            self.weights.append((weight, bias, both))
+        for index, layer in enumerate(model.model.layers):
+            groups = _projection_groups(layer)
+            if shared is None:
+                self.weights.append(tuple(torch.cat(group) for group in groups))
+            else:
+                for group, block in zip(groups, shared[index], strict=True):
+                    for p, view in zip(group, block.split([v.shape[0] for v in group]), strict=True):
+                        if (
+                            p.data_ptr() != view.data_ptr()
+                            or p.shape != view.shape
+                            or p.stride() != view.stride()
+                        ):
+                            raise ValueError("Projection binding changed")
+                self.weights.append(shared[index])
         pos = torch.arange(PAGE * MAX_PAGES, device=self.device).unsqueeze(0)
         cs, sn = model.model.rotary_emb(model.model.embed_tokens.weight, pos)
         self.cos, self.sin = cs.contiguous(), sn.contiguous()
-        self.chosen = torch.empty((4, MAX_ROWS, 2), device=self.device, dtype=torch.float32)
+        self.chosen = torch.empty((4, MAX_ROWS, 5 if guard else 2), device=self.device, dtype=torch.float32)
         self.host = torch.empty_like(self.chosen, device="cpu", pin_memory=True)
         self.verify_host = torch.empty((8 * MAX_ROWS, 2), dtype=torch.float32, device="cpu", pin_memory=True)
         self.stream = torch.cuda.Stream(device=self.device)
@@ -256,6 +319,10 @@ class PackedModel:
             residual = residual.index_select(0, tails)
         _, x = self._norm(x, residual, self.model.model.norm.weight)
         scores = project_logits(x, self.model.lm_head, self.precise_head)
+        if self.guard:
+            from src.wake_engine.reliable import risk_top2
+
+            return risk_top2(scores, x, self.model.lm_head.weight)
         return greedy(scores) if self.penalty == 1.0 else scores
 
     def _capture(self, shape: Shape, inputs: Any) -> _Graph:

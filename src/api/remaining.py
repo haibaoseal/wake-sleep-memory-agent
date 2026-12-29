@@ -83,6 +83,9 @@ class ForecastScheduler(InferenceScheduler):
             if count >= 32 and q not in self.snapshot32:
                 self.snapshot32[q] = (count, self.forecast.remaining(q.limit, count))
 
+    def cost(self, item: _Pending) -> int:
+        return self.estimate(item) + len(item.tokens) // 16
+
     def prioritize(self, line: list[_Pending], active: list[_Pending], slots: int) -> list[_Pending]:
         if not 0 < slots < len(line):
             return line
@@ -93,13 +96,13 @@ class ForecastScheduler(InferenceScheduler):
         pending = line.copy()
         for _ in range(slots):
             first = pending[0]
-            best = self.estimate(first) + len(first.tokens) // 16
+            best = self.cost(first)
             pick = 0
             for j, q in enumerate(pending[:12]):
                 gap = max(0.0, q.arrival - first.arrival)
                 if gap > 1.5 or q.result.cancelled() or q.backend is not first.backend:
                     break
-                score = self.estimate(q) + len(q.tokens) // 16 + int(75 * gap)
+                score = self.cost(q) + int(75 * gap)
                 if score + threshold < best:
                     pick, best = j, score
                 if self.passed[q] >= 5:
@@ -181,4 +184,41 @@ class ProfileScheduler(ForecastScheduler):
     def observe(self, item: _Pending, length: int) -> None:
         self.observations["rolling_abs"] += abs(self.baseline.pop(item) - length)
         self.model.fit(item.tokens, length)
+        super().observe(item, length)
+
+
+class QualityScheduler(ProfileScheduler):
+    """Prefer low expected work per structurally viable completion.
+
+    The proxy is observable on the worker without gold labels or judge feedback.
+    Do not train on request IDs, declared task classes or future queue information.
+    """
+
+    def reset_forecast(self) -> None:
+        super().reset_forecast()
+        self.health: dict[int, deque[int]] = {}
+        self.cohort: dict[_Pending, int] = {}
+
+    def cost(self, item: _Pending) -> int:
+        length = self.estimate(item)
+        seen = self.health.get(length // 64, ())
+        # Five virtual successes and a failure. Bound the maximum penalty.
+        work = length + len(item.tokens) // 16 + 12
+        weighted = round(work * min(1.5, (len(seen) + 6) / (sum(seen) + 5)))
+        if seen:
+            self.observations["weighted_scores"] += 1
+        return weighted
+
+    def _take_batch(self, active: list[_Pending]) -> list[_Pending]:
+        batch = super()._take_batch(active)
+        for q in batch:
+            self.cohort[q] = self.initial[q] // 64
+        return batch
+
+    def observe(self, item: _Pending, length: int) -> None:
+        from src.wake_engine.reliable import repeated
+
+        viable = int(32 <= length < item.limit and not repeated(item.output_ids or ()))
+        self.observations["proxy_misses"] += 1 - viable
+        self.health.setdefault(self.cohort.pop(item), deque(maxlen=32)).append(viable)
         super().observe(item, length)

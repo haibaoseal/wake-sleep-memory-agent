@@ -150,7 +150,7 @@ def summarize(rows):
     return stats
 
 
-async def trial(client, trace, warm=False):
+async def trial(client, trace, warm=False, verifier=None):
     import aiohttp
 
     async with client.post("/reset") as r:
@@ -192,6 +192,10 @@ async def trial(client, trace, warm=False):
                     raise ValueError("Output length changed")
                 if not lookup:
                     result.update(out=payload["ids"], worker_ms=payload["worker_ms"])
+                    if verifier is not None:
+                        result["http_ms"] = round((finish - planned) * 1000, 3)
+                        result["audit"] = await verifier.check(row["topic"], payload["ids"])
+                        finish = time.monotonic()
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
             finish = time.monotonic()
             result["error"] = type(exc).__name__
@@ -256,7 +260,10 @@ async def run(args):
         if args.reverse:
             items.reverse()
         for trace in items:
-            res = await trial(client, trace)
+            verifier = getattr(args, "verifier", None)
+            res = await trial(client, trace, verifier=verifier)
+            if verifier is not None:
+                res["judge"] = verifier.meta
             key = f"{res['engine']}-{res['case']}-{res['seed']}"
             with (args.output / (key + ".json")).open("xb") as f:
                 f.write(encode(res))

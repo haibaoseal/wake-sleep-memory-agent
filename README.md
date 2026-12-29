@@ -4,20 +4,22 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-[Run locally](#local-setup-and-api-usage) · [Serving audit](docs/SERVING_AUDIT.md) · [Latest replay](docs/CONTRACT.md) · [Earlier measurements](#earlier-serving-experiments)
+[Run locally](#local-setup-and-api-usage) · [Serving audit](docs/SERVING_AUDIT.md) · [Latest replay](docs/STABLE.md) · [Earlier measurements](#earlier-serving-experiments)
 
 Wake serves a memory-backed answer from an active snapshot. Sleep consolidates updates in the background, tests the candidate and checks the snapshot version before publishing it. A separate single-GPU lab measures how scheduling, draft decoding and numerical precision affect the answers returned under load.
 
 | Goal | Start here |
 |---|---|
 | Try the service | Start the [local API and console](#2-run-the-api-and-submit-asynchronous-sleep-tasks) with the mock backend. No GPU or account required. |
-| Check a release | Run `python -m scripts.report_contract` from a checkout with Python 3.11+. The standard library is sufficient. Add `--require-pass` to fail a missed serving goal. |
-| Inspect a burst | Download the [offline timeline](docs/Contract-Review.html) and open it locally. Switch between text generation and all requests. |
-| Reproduce on GPU | Read the [comparison rules](docs/CONTRACT.md) and run `bash scripts/run_contract.sh --check` in the two configured environments. |
+| Check a release | Run `python -m scripts.report_stable` from a checkout with Python 3.11+. The standard library is sufficient. Add `--require-pass` to fail a missed serving goal. |
+| Inspect a burst | Download the [offline report](docs/Stable-Review.html) to compare request lengths, shift deadlines and inspect verified delivery. |
+| Reproduce on GPU | Read the [comparison rules](docs/STABLE.md) and run `bash scripts/run_stable.sh --check` in the two configured environments. |
 
-**[Serving under a quality constraint](docs/CONTRACT.md)** · Wake FIFO did not clear all predeclared thresholds. On 1,663 generated answers per arm, FIFO changed median scheduled P95 by −16.9% and on-time qualified answers/s by +0.2% vs default vLLM. Against one-step drafting those differences were −19.1% and +0.7%. Pooling the full durations reverses the narrow throughput lead over default vLLM. FIFO had 1,000 on-time qualified answers against 1,011.
+**[Verified delivery on one GPU](docs/STABLE.md)** · With E5 and NLI checks inside the clock, Wake guarded delivered a median P95 of 1,751 ms and 3.492 qualified requests/s across six Azure arrival windows. That improved both medians over vLLM standard and one-token draft decoding. Only 2/6 windows beat both on both metrics, and automatic acceptance reached 64.17% against a 70% floor. **No stable win.** On the same GPU, controlling BF16 reductions yielded bitwise-identical full logits on 384/384 tested prefix and batch comparisons. The two Wake arms each reproduced all 24 sampled sequences across four layouts.
 
 ### Earlier serving experiments
+
+**[Serving under a quality constraint](docs/CONTRACT.md)** · Wake FIFO did not clear all predeclared thresholds. On 1,663 generated answers per arm, FIFO changed median scheduled P95 by −16.9% and on-time qualified answers/s by +0.2% vs default vLLM. Against one-step drafting those differences were −19.1% and +0.7%. Pooling the full durations reverses the narrow throughput lead over default vLLM. FIFO had 1,000 on-time qualified answers against 1,011.
 
 <details>
 <summary>How the serving stack evolved, from short outputs to minute-long bursts</summary>

@@ -1,0 +1,104 @@
+{
+  "scope": "Aborted infrastructure attempt. Excluded from all rankings.",
+  "bundle": "4c85be95e95f42160a8e36c00fb3f065a67079e1283ae640dcd86abca660907b",
+  "plan": "ee0438dd106d6d1da48e2259d9b586817f1a93ff71fa1147756787dae32c4c49",
+  "summary": [
+    {
+      "engine": "base",
+      "seed": 41000,
+      "minute": 0,
+      "original_hash": "dcc9c02e38b801afc2a5dba16da7bc35b20922e62ff9aec79162515a2519d833",
+      "requests": 191,
+      "failure_types": {},
+      "errors": 0,
+      "original_p95": 1650.816,
+      "rerun_p95": 2120.062,
+      "same_outputs": 88
+    },
+    {
+      "engine": "base",
+      "seed": 41002,
+      "minute": 20,
+      "original_hash": "06b9c8f627fa60348fd501ef79892d56b890befe47a1336069a295718eb00ddc",
+      "requests": 351,
+      "failure_types": {},
+      "errors": 0,
+      "original_p95": 1672.59,
+      "rerun_p95": 1783.995,
+      "same_outputs": 171
+    },
+    {
+      "engine": "base",
+      "seed": 41004,
+      "minute": 41,
+      "original_hash": "df0c687f477e13818fbd47de592d9ca2410a48335669b270bea0757fc77ab596",
+      "requests": 355,
+      "failure_types": {},
+      "errors": 0,
+      "original_p95": 1753.894,
+      "rerun_p95": 1851.809,
+      "same_outputs": 161
+    },
+    {
+      "engine": "guarded",
+      "seed": 41000,
+      "minute": 0,
+      "original_hash": "a1152b10700fc16da671fdafc353bad0eead2ef27801c6b8bcb5eae9c789fca0",
+      "requests": 191,
+      "failure_types": {},
+      "errors": 0,
+      "original_p95": 1660.534,
+      "rerun_p95": 1679.931,
+      "same_outputs": 191
+    },
+    {
+      "engine": "guarded",
+      "seed": 41002,
+      "minute": 20,
+      "original_hash": "8e2745119421264cab7ea7a95eeabf01c9c34da9778cafa1b0273a374c48c4f1",
+      "requests": 351,
+      "failure_types": {},
+      "errors": 0,
+      "original_p95": 1740.131,
+      "rerun_p95": 1822.473,
+      "same_outputs": 351
+    },
+    {
+      "engine": "guarded",
+      "seed": 41004,
+      "minute": 41,
+      "original_hash": "22f51c0a820d87b4dbc10aabb132f63796bdf03c50fa2f78c6b30f9b0894c6d6",
+      "requests": 355,
+      "failure_types": {},
+      "errors": 0,
+      "original_p95": 1823.166,
+      "rerun_p95": 1896.044,
+      "same_outputs": 355
+    },
+    {
+      "engine": "pinned",
+      "seed": 41000,
+      "minute": 0,
+      "original_hash": "7fa4dd61e763481eeff7c785f8905c9124f1c755337284310b8b5d51308d7014",
+      "requests": 191,
+      "failure_types": {},
+      "errors": 0,
+      "original_p95": 1724.331,
+      "rerun_p95": 1608.2,
+      "same_outputs": 191
+    },
+    {
+      "engine": "pinned",
+      "seed": 41002,
+      "minute": 20,
+      "original_hash": "74e1c4de64b01ca108abf342baa1d341ebd92adcc2e226af78048af51689b556",
+      "requests": 351,
+      "failure_types": {
+        "ClientResponseError": 319,
+        "ClientOSError": 3,
+        "ServerDisconnectedError": 1
+      },
+      "errors": 323
+    }
+  ]
+}

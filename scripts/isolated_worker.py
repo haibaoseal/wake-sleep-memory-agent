@@ -9,7 +9,18 @@ import uvicorn
 from scripts.open_loop_worker import Vllm, service
 
 REFS = {"base": 0, "v1": 1, "v2": 2, "v3": 3}
-WAKE = ("direct", "staged", "fixed2", "device", "steady", "precise", "predict", "profile")
+WAKE = (
+    "direct",
+    "staged",
+    "fixed2",
+    "device",
+    "steady",
+    "precise",
+    "predict",
+    "profile",
+    "pinned",
+    "guarded",
+)
 
 
 def main():
@@ -20,7 +31,7 @@ def main():
     ap.add_argument("--port", type=int, default=19085)
     ap.add_argument("--natural", action="store_true")
     args = ap.parse_args()
-    if args.engine in ("staged", "precise", "predict", "profile") and not args.natural:
+    if args.engine in ("staged", "precise", "predict", "profile", "pinned", "guarded") and not args.natural:
         ap.error("Use --natural for staged generation")
     for path in (args.model, args.draft):
         if not (path / "model.safetensors").is_file():

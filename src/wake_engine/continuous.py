@@ -13,6 +13,7 @@ from src.wake_engine.draft import DraftIndex
 from src.wake_engine.neural_draft import NeuralDraft
 from src.wake_engine.packed_generation import PackedModel, plan
 from src.wake_engine.paged_kv import BlockTable, PagedStep, PagePool
+from src.wake_engine.reliable import OutputGuard
 from src.wake_engine.triton_paged_attn import register_triton_paged_attention, triton_available
 
 
@@ -29,6 +30,7 @@ class _Sequence:
     transitions: dict[tuple[int, ...], int] | None = None
     indexed: int = 0
     draft_upto: int = 0
+    guard: OutputGuard = field(default_factory=OutputGuard)
 
     @property
     def length(self) -> int:
@@ -389,11 +391,21 @@ class ContinuousDecoder:
         finished = {}
         ids = {}
         for i, (row, picks) in enumerate(zip(self.rows, winners, strict=True)):
-            for pick in picks:
+            for j, pick in enumerate(picks):
+                changed = False
+                if assistant.guard:
+                    pick, changed = row.guard.decide(row.output, pick, self.eos, assistant.risks)
+                    if changed:
+                        end = row.table.length - (len(picks) - 1 - j)
+                        pool.trim_uncommitted(row.table, end)
+                        row.draft_upto = min(row.draft_upto, end)
+                        assistant.risks["discarded_suffix"] += len(picks) - 1 - j
                 done = self._consume([row], [pick])
                 if done:
                     finished[i] = done[0]
                     ids[i] = self.completed_ids[0]
+                    break
+                if changed:
                     break
         self.completed_ids = ids
         for i in sorted(finished, reverse=True):
@@ -492,6 +504,10 @@ class ContinuousDecoder:
             if not indices:
                 continue
             decode = not joint and indices is active
+            if self.assistant is not None and self.assistant.stable:
+                # Use the same tiled attention reduction even at a one-token boundary.
+                depth = 1
+                decode = False
             rows = [self.rows[i] for i in indices]
             tick = time.perf_counter_ns() if self.controller is not None or self.assistant is not None else 0
             packets = [plan(pool, rows, [chunks[i] for i in indices], decode)]
@@ -527,6 +543,11 @@ class ContinuousDecoder:
             for step, picks in enumerate(sampled):
                 live = [j for j in ready if indices[j] not in finished]
                 self.completed_ids.clear()
+                if self.assistant is not None and self.assistant.guard:
+                    for j in live:
+                        picks[j], _ = rows[j].guard.decide(
+                            rows[j].output, picks[j], self.eos, self.assistant.risks
+                        )
                 done = self._consume([rows[j] for j in live], [picks[j] for j in live])
                 if drafts is not None:
                     for j in live:
@@ -562,6 +583,7 @@ class ContinuousDecoder:
                     pool.storage,
                     self.penalty,
                     precise_head=self.assistant is not None and self.assistant.precise_head,
+                    guard=self.assistant is not None and self.assistant.guard,
                 )
             if pool.packed_model is not None:
                 return self._packed_advance(pool, pool.packed_model)

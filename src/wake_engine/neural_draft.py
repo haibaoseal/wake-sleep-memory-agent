@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections import Counter
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
@@ -24,14 +25,21 @@ def _accept_kernel() -> Any:
 
     @triton.jit
     def _accept(  # type: ignore[no-untyped-def]
-        ids, scores, limits, result, K: tl.constexpr, EOS_A: tl.constexpr = -1, EOS_B: tl.constexpr = -1
+        ids,
+        scores,
+        limits,
+        result,
+        K: tl.constexpr,
+        EOS_A: tl.constexpr = -1,
+        EOS_B: tl.constexpr = -1,
+        FIELDS: tl.constexpr = 2,
     ):
         # One program per row. Reject everything from the first mismatch,
         # take the target correction (or bonus) and never emit past the limit.
         r = tl.program_id(0)
         i = tl.arange(0, 4)
-        out = r * 10
-        pos = (r * (K + 1) + i) * 2
+        out = r * (2 + 4 * FIELDS)
+        pos = (r * (K + 1) + i) * FIELDS
         winner = tl.load(scores + pos, mask=i <= K, other=-1.0)
         logp = tl.load(scores + pos + 1, mask=i <= K, other=0.0)
         proposal = tl.load(ids + r * 3 + i, mask=i < K, other=-1)
@@ -44,8 +52,13 @@ def _accept_kernel() -> Any:
         offered = tl.minimum(offered, stop)
         tl.store(result + out, first + 1)
         tl.store(result + out + 1, offered)
-        tl.store(result + out + 2 + 2 * i, tl.where(i <= first, winner, -1.0))
-        tl.store(result + out + 3 + 2 * i, tl.where(i <= first, logp, 0.0))
+        tl.store(result + out + 2 + FIELDS * i, tl.where(i <= first, winner, -1.0))
+        tl.store(result + out + 3 + FIELDS * i, tl.where(i <= first, logp, 0.0))
+
+        if FIELDS == 5:
+            for extra in tl.static_range(2, 5):
+                x = tl.load(scores + pos + extra, mask=i <= first, other=0.0)
+                tl.store(result + out + 2 + FIELDS * i + extra, x)
 
     return _accept
 
@@ -54,7 +67,14 @@ class NeuralDraft:
     """Separate KV storage, identical logical page ownership, no persistent token index."""
 
     def __init__(
-        self, model: Any, policy: Horizon, *, staged: bool = False, precise_head: bool = False
+        self,
+        model: Any,
+        policy: Horizon,
+        *,
+        staged: bool = False,
+        precise_head: bool = False,
+        stable: bool = False,
+        guard: bool = False,
     ) -> None:
         if not PackedModel.supports(model):
             raise ValueError("Assistant requires an unmodified BF16 CUDA Qwen2")
@@ -62,6 +82,10 @@ class NeuralDraft:
         self.policy = policy
         self.staged = staged
         self.precise_head = precise_head
+        self.stable = stable
+        self.guard = guard
+        self.risks: Counter[str] = Counter()
+        self.fields = 5 if guard else 2
         self.stops = (-1, -1)
         self.runner: PackedModel | None = None
         self.pool: PagePool | None = None
@@ -91,7 +115,7 @@ class NeuralDraft:
         self.ids = torch.empty((MAX_ROWS, 3), device=target.device, dtype=torch.int32)
         self.limit = torch.empty(MAX_ROWS, device=target.device, dtype=torch.int32)
         self.limits_host = torch.empty_like(self.limit, device="cpu", pin_memory=True)
-        self.out = torch.empty((MAX_ROWS, 10), device=target.device, dtype=torch.float32)
+        self.out = torch.empty((MAX_ROWS, 2 + 4 * self.fields), device=target.device, dtype=torch.float32)
         self.host = torch.empty_like(self.out, device="cpu", pin_memory=True)
         self.pool = pool
 
@@ -173,7 +197,7 @@ class NeuralDraft:
             self.ids[:n, j].copy_(results[:n, 0])
         scores, cold = target.replay_packet(packet, 0, depth=k, proposals=self.ids[:n, :k])
         _accept_kernel()[(n,)](
-            self.ids, scores, self.limit, self.out, k, self.stops[0], self.stops[1], num_warps=1
+            self.ids, scores, self.limit, self.out, k, self.stops[0], self.stops[1], self.fields, num_warps=1
         )
         self.host[:n].copy_(self.out[:n], non_blocking=True)
         torch.cuda.current_stream().synchronize()
@@ -193,5 +217,5 @@ class NeuralDraft:
             end = r.table.length - (k + 1) + take
             r.draft_upto = min(end, r.table.length - 1)
             pool.trim_uncommitted(r.table, end)
-            out.append([rec[j : j + 2] for j in range(2, 2 + 2 * take, 2)])
+            out.append([rec[j : j + self.fields] for j in range(2, 2 + self.fields * take, self.fields)])
         return out, cold

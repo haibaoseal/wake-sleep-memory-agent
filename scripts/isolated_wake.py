@@ -2,7 +2,7 @@
 
 from scripts.open_loop_worker import BATCH, BLOCK, POOL, PREFILL, Wake
 from src.api.inference import InferenceScheduler
-from src.api.remaining import ForecastScheduler, ProfileScheduler
+from src.api.remaining import ForecastScheduler, ProfileScheduler, QualityScheduler
 from src.config import APIConfig
 from src.wake_engine.agent import HuggingFaceLoRABackend
 from src.wake_engine.continuous import ContinuousDecoder
@@ -13,6 +13,11 @@ from src.wake_engine.packed_generation import PackedModel
 
 class IsolatedWake(Wake):
     def __init__(self, model, draft, arm, *, natural=False):
+        consistent = arm in ("pinned", "guarded")
+        if consistent:
+            from src.wake_engine.reliable import pin_reductions
+
+            pin_reductions()
         self.drafts = self.controller = self.assistant = None
         self.backend = HuggingFaceLoRABackend(model, load_in_4bit=False, temperature=0.0)
         cfg = self.backend.model.generation_config
@@ -23,16 +28,23 @@ class IsolatedWake(Wake):
         cfg.repetition_penalty = 1.0
         if not ContinuousDecoder.supported(self.backend) or not PackedModel.supports(self.backend.model):
             raise RuntimeError("Need unmodified local BF16 Qwen2 on GPU")
-        minute = arm in ("precise", "predict", "profile")
+        minute = consistent or arm in ("precise", "predict", "profile")
         if arm != "direct":
             aux = HuggingFaceLoRABackend(draft, load_in_4bit=False, temperature=0.0)
             if aux.tokenizer.get_vocab() != self.backend.tokenizer.get_vocab():
                 raise ValueError("Token ID mismatch")
+            if consistent:
+                from src.wake_engine.packed_generation import pack_frozen_worker
+
+                self.shared_bytes = pack_frozen_worker(self.backend.model) + pack_frozen_worker(aux.model)
+                print(f"Frozen projection bytes reused {self.shared_bytes}", flush=True)
             self.assistant = NeuralDraft(
                 aux.model,
                 Horizon(fixed=minute or arm in ("fixed2", "staged"), detect=arm == "device"),
                 staged=minute or arm == "staged",
                 precise_head=minute,
+                stable=consistent,
+                guard=arm == "guarded",
             )
         settings = APIConfig(
             continuous_batching=True,
@@ -50,12 +62,27 @@ class IsolatedWake(Wake):
             paged_attention_backend="triton",
             queue_timeout_ms=120000,
         )
-        scheduler = {"predict": ForecastScheduler, "profile": ProfileScheduler}.get(arm, InferenceScheduler)
+        scheduler = {
+            "predict": ForecastScheduler,
+            "profile": ProfileScheduler,
+            "guarded": QualityScheduler,
+        }.get(arm, InferenceScheduler)
         self.queue = scheduler(self.backend, settings, assistant=self.assistant)
 
     def stats(self):
         values = super().stats()
         if self.assistant:
+            if self.assistant.guard:
+                for k in (
+                    "checked_positions",
+                    "close_positions",
+                    "reranked",
+                    "cycle_breaks",
+                    "discarded_suffix",
+                ):
+                    values[k] = self.assistant.risks[k]
+                for k in ("weighted_scores", "proxy_misses"):
+                    values[k] = self.queue.observations[k]
             values.update(self.assistant.policy.stats())
             for key in ("staged_calls", "staged_tokens", "staged_captures"):
                 values[key] = self.assistant.policy.counts[key]
@@ -83,3 +110,4 @@ class IsolatedWake(Wake):
             raise RuntimeError("Unexpected KV prefix reuse")
         if self.assistant:
             self.assistant.policy.reset()
+            self.assistant.risks.clear()
